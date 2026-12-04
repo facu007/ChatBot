@@ -24,4 +24,10 @@ Los archivos `index.html`, `app.js`, `server.js` y `widget.js` pertenecen al pro
 ## Referencia del proyecto
 
 Consultá [chattermate.chat/README.md](chattermate.chat/README.md) para la documentación, configuración y licencia Apache-2.0 del proyecto original.
+
+## Despliegue del prototipo Nexo en Vercel
+
+Vercel debe recibir la carpeta completa del proyecto, no solo `index.html`: el frontend usa `app.js`, `styles.css`, `widget.js` y la API definida en `server.js`. `api/[...path].js` conecta las rutas `/api/...` de Vercel con ese servidor. Configurá `Root Directory` en la carpeta que contiene este `README.md`, `Framework Preset` como `Other`, y dejá vacíos `Build Command` y `Output Directory`. Después, redeployá desde Git o con Vercel CLI desde esta carpeta.
+
+En Vercel, agregá `OPENAI_API_KEY` como variable de entorno para activar respuestas con IA. Sin esa clave, el asistente sigue respondiendo con la información configurada en el negocio. El archivo de datos local no puede usarse como almacenamiento persistente en Vercel: esta adaptación usa `/tmp` para que las rutas API puedan ejecutarse, pero esos datos son temporales y no se comparten entre instancias. Para conservar cuentas y datos de negocio entre despliegues/instancias, hace falta conectar una base de datos persistente antes de usarlo como producción.
 "# ChatBot" 

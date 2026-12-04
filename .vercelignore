@@ -1,0 +1,6 @@
+.git/
+.data/
+.env
+node_modules/
+chattermate.chat/
+start-chattermate.ps1

@@ -1,0 +1,12 @@
+{
+  "name": "nexo-business-assistant",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Asistente web multiempresa para negocios. MVP local.",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

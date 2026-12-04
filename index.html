@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f6f7fb" />
+    <meta name="description" content="Nexo, panel de atención y ventas para negocios." />
+    <title>Nexo — Asistente para negocios</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="auth-screen" hidden></div>
+    <div class="app-shell" id="app-shell" hidden>
+      <aside class="sidebar">
+        <div class="brand-row">
+          <div class="brand-mark">n</div>
+          <span class="brand-name">nexo</span>
+          <span class="brand-tag">BETA</span>
+        </div>
+        <button class="workspace-switch" data-action="business-settings">
+          <span class="workspace-avatar">AN</span>
+          <span class="workspace-copy"><strong id="sidebar-business">Atelier Norte</strong><small>Espacio de trabajo</small></span>
+          <span class="chevron">⌄</span>
+        </button>
+        <div class="nav-label">ESPACIO DE TRABAJO</div>
+        <nav class="nav-group" aria-label="Navegación principal">
+          <button class="nav-item active" data-view="overview" title="Resumen"><span class="nav-icon">◫</span>Resumen</button>
+          <button class="nav-item" data-view="inbox" title="Bandeja"><span class="nav-icon">▤</span>Bandeja <span class="nav-count" id="inbox-count">3</span></button>
+          <button class="nav-item" data-view="leads" title="Clientes potenciales"><span class="nav-icon">♙</span>Clientes potenciales</button>
+          <button class="nav-item" data-view="knowledge" title="Base de conocimiento"><span class="nav-icon">▧</span>Base de conocimiento</button>
+          <button class="nav-item" data-view="services" title="Servicios y precios"><span class="nav-icon">✳</span>Servicios y precios</button>
+        </nav>
+        <div class="nav-label nav-label-spaced">CONFIGURACIÓN</div>
+        <nav class="nav-group" aria-label="Configuración">
+          <button class="nav-item" data-view="assistant" title="Tu asistente"><span class="nav-icon">✣</span>Tu asistente</button>
+          <button class="nav-item" data-view="integrations" title="Integraciones"><span class="nav-icon">⌘</span>Integraciones</button>
+          <button class="nav-item" data-view="billing" title="Plan y uso"><span class="nav-icon">▱</span>Plan y uso</button>
+        </nav>
+        <div class="sidebar-spacer"></div>
+        <div class="help-card">
+          <div class="help-icon">?</div>
+          <strong>¿Necesitás ayuda?</strong>
+          <p>Estamos armando algo simple para que puedas atender mejor.</p>
+          <button data-action="help">Conocer el MVP <span>↗</span></button>
+        </div>
+        <div class="profile-row">
+          <div class="profile-avatar">M</div>
+          <div class="profile-copy"><strong>María González</strong><small>Administradora</small></div>
+          <button class="more-button" aria-label="Opciones de perfil" data-action="profile">···</button>
+        </div>
+      </aside>
+
+      <main class="main-area">
+        <header class="topbar">
+          <div class="breadcrumbs"><span>Atelier Norte</span><span class="crumb-divider">/</span><strong id="top-title">Resumen</strong></div>
+          <div class="top-actions">
+            <label class="search-box"><span>⌕</span><input id="global-search" type="search" placeholder="Buscar en tu espacio" aria-label="Buscar" /><kbd>⌘ K</kbd></label>
+            <span class="top-separator"></span>
+            <button class="icon-button" aria-label="Notificaciones" data-action="notifications">♧<i></i></button>
+            <div class="top-avatar">M</div>
+          </div>
+        </header>
+        <section id="view" class="view-content" aria-live="polite"></section>
+      </main>
+    </div>
+    <div id="toast" class="toast" role="status"></div>
+    <div id="modal-root"></div>
+    <script src="app.js" defer></script>
+  </body>
+</html>
