@@ -9,6 +9,14 @@
     {
       "source": "/api/(.*)",
       "destination": "/api/[...path]"
+    },
+    {
+      "source": "/demo",
+      "destination": "/api/[...path]"
+    },
+    {
+      "source": "/demo/(.*)",
+      "destination": "/api/[...path]"
     }
   ]
 }

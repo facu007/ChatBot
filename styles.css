@@ -263,3 +263,28 @@ td strong{color:#263b30}
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 }
+
+
+/* Nexo v1.0 upgrades: knowledge sources, handoff controls, quick replies, internal notes, CSAT badges */
+.badge-row{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+.mini-badge{display:inline-flex;align-items:center;gap:4px;font-size:9px;font-weight:700;padding:3px 7px;border-radius:999px;background:#eef3ef;color:#41594c}
+.mini-badge.warn{background:#fff3df;color:#9b651e}
+.mini-badge.danger{background:#fdecee;color:#b13c4b}
+.mini-badge.ok{background:#e5f3e8;color:#247453}
+.mini-badge.star{background:#fff8e1;color:#9a6b07}
+.quick-replies{display:flex;flex-wrap:wrap;gap:6px;padding:8px 11px 0;border-top:1px solid #eef2ef;background:#fbfdfb}
+.quick-reply-chip{border:1px solid #dce7df;background:#fff;color:#3d5749;border-radius:999px;padding:4px 9px;font-size:10px;cursor:pointer;max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.quick-reply-chip:hover{border-color:#348365;color:#205d44;background:#f2f8f4}
+.note-form textarea{width:100%;min-height:74px;border:1px solid #dde7df;border-radius:9px;padding:8px 9px;font-size:10px;color:#263c30;background:#fbfcfb;resize:vertical;margin-bottom:7px}
+.source-grid{display:grid;gap:9px;margin-bottom:18px}
+.source-card{border:1px solid #e2eae3;border-radius:12px;background:#fff;padding:13px 15px;display:flex;align-items:center;gap:12px;box-shadow:0 3px 12px #173b2905}
+.source-icon{width:36px;height:36px;border-radius:10px;background:#edf5ee;color:#2c7253;display:grid;place-items:center;font-size:16px;flex:none}
+.source-copy{min-width:0;flex:1}
+.source-copy strong{display:block;font-size:11px;color:#1d3428;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.source-copy small{display:block;font-size:10px;color:#7d8d83;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.section-subhead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 10px}
+.section-subhead h2{margin:0;font-size:13px;color:#1c3328}
+.section-subhead span{font-size:10px;color:#829188}
+.file-upload-box{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px dashed #c8dacd;border-radius:10px;background:#f7fbf8;margin-bottom:12px;font-size:10px;color:#4a6154}
+.file-upload-box input[type=file]{font-size:10px;max-width:210px}
+.message.bot-system .message-bubble{background:#fff6e6;color:#8a5a18}
