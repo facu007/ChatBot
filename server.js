@@ -13,7 +13,7 @@ loadEnvFile();
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '127.0.0.1';
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY || '';
-const OPENAI_MODEL = process.env.OPENAI_MODEL || 'gpt-6.2-astra';
+const OPENAI_MODEL = process.env.OPENAI_MODEL || 'gpt-4o-mini';
 const scrypt = promisify(crypto.scrypt);
 const MAX_BODY = 1024 * 1024;
 const sessionsMaxAge = 1000 * 60 * 60 * 24 * 30;
@@ -43,9 +43,19 @@ function loadDb() {
 let db = loadDb();
 function persist() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  const temporary = `${DB_FILE}.${process.pid}.tmp`;
+  const temporary = `${DB_FILE}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   fs.writeFileSync(temporary, JSON.stringify(db, null, 2), 'utf8');
-  fs.renameSync(temporary, DB_FILE);
+  try {
+    fs.renameSync(temporary, DB_FILE);
+  } catch (error) {
+    if (error && (error.code === 'EPERM' || error.code === 'EACCES')) {
+      fs.copyFileSync(temporary, DB_FILE);
+      try { fs.unlinkSync(temporary); } catch {}
+    } else {
+      try { fs.unlinkSync(temporary); } catch {}
+      throw error;
+    }
+  }
 }
 
 function json(res, status, data, headers = {}) {
@@ -101,11 +111,46 @@ function cleanWorkspace(input, current) {
   };
 }
 
+function mergeServerWidgetData(cleaned, current) {
+  const incomingLeadIds = new Set(cleaned.leads.map(l => l.id));
+  const missingWidgetLeads = (current.leads || []).filter(l => l.source === 'Widget web' && !incomingLeadIds.has(l.id));
+  const leads = [...missingWidgetLeads, ...cleaned.leads].slice(0, 5000);
+
+  const incomingConvs = new Map(cleaned.conversations.map(c => [c.id, c]));
+  const extraWidgetConvs = [];
+  for (const existing of (current.conversations || [])) {
+    if (existing.channel !== 'Widget web') continue;
+    const incoming = incomingConvs.get(existing.id);
+    if (!incoming) {
+      extraWidgetConvs.push(existing);
+      continue;
+    }
+    const existingHumanKeys = new Set(
+      (existing.messages || []).filter(m => m.from === 'human').map(m => `${m.time}|${m.text}`)
+    );
+    const addedHuman = (incoming.messages || []).filter(
+      m => m.from === 'human' && !existingHumanKeys.has(`${m.time}|${m.text}`)
+    );
+    if (existing.messages.length > incoming.messages.length || addedHuman.length) {
+      const mergedMessages = [...existing.messages, ...addedHuman].slice(-200);
+      const latestTime = new Date(existing.time) > new Date(incoming.time) ? existing.time : incoming.time;
+      incoming.messages = mergedMessages;
+      incoming.time = latestTime;
+    }
+  }
+  const conversations = [...extraWidgetConvs, ...cleaned.conversations].slice(0, 1000);
+  return { ...cleaned, leads, conversations };
+}
+
 function cookies(req) {
   const result = {};
   for (const pair of (req.headers.cookie || '').split(';')) {
     const i = pair.indexOf('='); if (i < 0) continue;
-    result[pair.slice(0, i).trim()] = decodeURIComponent(pair.slice(i + 1).trim());
+    const key = pair.slice(0, i).trim();
+    if (!key) continue;
+    const raw = pair.slice(i + 1).trim();
+    try { result[key] = decodeURIComponent(raw); }
+    catch { result[key] = raw; }
   }
   return result;
 }
@@ -131,7 +176,13 @@ function checkSameOrigin(req) {
   return origin === `http://${host}` || origin === `https://${host}`;
 }
 function consumeLimit(key, max, windowMs) {
-  const now = Date.now(); const entry = rateLimits.get(key);
+  const now = Date.now();
+  if (rateLimits.size > 1000) {
+    for (const [k, v] of rateLimits.entries()) {
+      if (v.until < now) rateLimits.delete(k);
+    }
+  }
+  const entry = rateLimits.get(key);
   if (!entry || entry.until < now) { rateLimits.set(key, { count: 1, until: now + windowMs }); return true; }
   entry.count += 1; return entry.count <= max;
 }
@@ -234,7 +285,8 @@ async function handleRequest(req, res) {
   let pathname;
   try { pathname = new URL(req.url, `http://${host}`).pathname; }
   catch { json(res, 400, { error: 'URL no válida.' }); return; }
-  const ip = req.socket.remoteAddress || 'unknown';
+  const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  const ip = forwarded || req.socket?.remoteAddress || 'unknown';
   const publicPath = pathname.startsWith('/api/public/') || pathname === '/widget.js';
   if (publicPath) res.setHeader('Access-Control-Allow-Origin', '*');
   if (req.method === 'OPTIONS' && pathname.startsWith('/api/public/')) {
@@ -278,7 +330,11 @@ async function handleRequest(req, res) {
     }
     if (pathname === '/api/workspace' && req.method === 'PUT') {
       const auth = needAuth(req, res); if (!auth) return; const body = await bodyJson(req);
-      try { db.businesses[auth.user.businessId] = cleanWorkspace(body, auth.workspace); persist(); json(res, 200, { workspace: db.businesses[auth.user.businessId] }); }
+      try {
+        const cleaned = cleanWorkspace(body, auth.workspace);
+        const merged = mergeServerWidgetData(cleaned, auth.workspace);
+        db.businesses[auth.user.businessId] = merged; persist(); json(res, 200, { workspace: merged });
+      }
       catch (error) { json(res, 400, { error: error.message }); } return;
     }
     if (pathname === '/api/chat' && req.method === 'POST') {

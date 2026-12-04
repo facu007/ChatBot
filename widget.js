@@ -53,13 +53,13 @@
     document.body.appendChild(host);
     const panel=shadow.querySelector('.nexo-panel');const fab=shadow.querySelector('.nexo-fab');const close=shadow.querySelector('.nexo-close');
     const messages=shadow.querySelector('.nexo-messages');const form=shadow.querySelector('.nexo-form');const input=shadow.querySelector('.nexo-input');const send=shadow.querySelector('.nexo-send');
-    const leadTrigger=shadow.querySelector('.nexo-lead-trigger');const leadForm=shadow.querySelector('.nexo-lead-form');let cursor=0;let pollTimer=null;
-    fab.addEventListener('click',()=>{panel.classList.add('open');fab.hidden=true;input.focus();startPolling();});
+    const leadTrigger=shadow.querySelector('.nexo-lead-trigger');const leadForm=shadow.querySelector('.nexo-lead-form');let cursor=0;let pollTimer=null;let hasConversation=false;
+    fab.addEventListener('click',()=>{panel.classList.add('open');fab.hidden=true;input.focus();if(hasConversation)startPolling();});
     close.addEventListener('click',()=>{panel.classList.remove('open');fab.hidden=false;fab.focus();if(pollTimer){clearInterval(pollTimer);pollTimer=null;}});
     leadTrigger.addEventListener('click',()=>{leadForm.classList.toggle('open');if(leadForm.classList.contains('open'))leadForm.elements.name.focus();});
     leadForm.addEventListener('submit',async event=>{
       event.preventDefault();const fd=new FormData(leadForm);const button=leadForm.querySelector('button');button.disabled=true;
-      try{const response=await fetch(`${baseUrl}/api/public/${encodeURIComponent(businessId)}/leads`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:fd.get('name'),phone:fd.get('phone'),email:fd.get('email'),need:fd.get('need')})});const data=await response.json();if(!response.ok)throw new Error(data.error||'No pudimos registrar tus datos.');leadForm.reset();leadForm.classList.remove('open');addMessage('Gracias. Enviamos tus datos al equipo del negocio para que pueda contactarte.','assistant');}
+      try{const response=await fetch(`${baseUrl}/api/public/${encodeURIComponent(businessId)}/leads`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:fd.get('name'),phone:fd.get('phone'),email:fd.get('email'),need:fd.get('need')})});const data=await safeJson(response);if(!response.ok)throw new Error(data.error||'No pudimos registrar tus datos.');leadForm.reset();leadForm.classList.remove('open');addMessage('Gracias. Enviamos tus datos al equipo del negocio para que pueda contactarte.','assistant');}
       catch(error){addMessage(error.message||'No pudimos registrar tus datos. Intentá de nuevo.','error');}finally{button.disabled=false;}
     });
     form.addEventListener('submit',async event=>{
@@ -68,12 +68,13 @@
       const typing=document.createElement('div');typing.className='nexo-typing';typing.textContent=`${config.assistantName} está escribiendo…`;messages.appendChild(typing);messages.scrollTop=messages.scrollHeight;
       try{
         const response=await fetch(`${baseUrl}/api/public/${encodeURIComponent(businessId)}/chat`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message,visitorId})});
-        const data=await response.json();typing.remove();if(!response.ok)throw new Error(data.error||'No pudimos enviar tu consulta.');
-        cursor=data.cursor||cursor;addMessage(data.answer,'assistant');startPolling();
+        const data=await safeJson(response);typing.remove();if(!response.ok)throw new Error(data.error||'No pudimos enviar tu consulta.');
+        cursor=data.cursor||cursor;hasConversation=true;addMessage(data.answer,'assistant');startPolling();
       }catch(error){typing.remove();addMessage(error.message||'No pudimos conectar. Intentá de nuevo en un momento.','error');}
       finally{send.disabled=false;input.focus();}
     });
-    function startPolling(){if(pollTimer||!panel.classList.contains('open'))return;pollTimer=setInterval(async()=>{if(!panel.classList.contains('open'))return;try{const response=await fetch(`${baseUrl}/api/public/${encodeURIComponent(businessId)}/conversations/${encodeURIComponent(visitorId)}/messages?after=${cursor}`);if(!response.ok)return;const data=await response.json();cursor=data.cursor||cursor;for(const message of data.messages||[])addMessage(message.text,'assistant');}catch{}},7000);}
+    function startPolling(){if(pollTimer||!hasConversation||!panel.classList.contains('open'))return;pollTimer=setInterval(async()=>{if(!panel.classList.contains('open'))return;try{const response=await fetch(`${baseUrl}/api/public/${encodeURIComponent(businessId)}/conversations/${encodeURIComponent(visitorId)}/messages?after=${cursor}`);if(!response.ok)return;const data=await safeJson(response);cursor=data.cursor||cursor;for(const message of data.messages||[])addMessage(message.text,'assistant');}catch{}},7000);}
+    async function safeJson(response){try{return await response.json();}catch{return {};}}
     function addMessage(text,type){const item=document.createElement('div');item.className=`nexo-msg ${type}`;item.textContent=text;messages.appendChild(item);messages.scrollTop=messages.scrollHeight;}
   }
   function escapeHtml(value){return String(value||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
