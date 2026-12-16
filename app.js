@@ -34,7 +34,7 @@
       headers: { ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(options.headers || {}) }
     }).then(async response => {
       let data = {};
-      try { data = await response.json(); } catch {}
+      try { data = await response.json(); } catch { }
       if (!response.ok) throw new Error(data.error || 'No se pudo completar la solicitud.');
       return data;
     });
@@ -61,7 +61,7 @@
     const payload = JSON.stringify(workspacePayload());
     isSaving = true;
     saveChain = saveChain
-      .catch(() => {})
+      .catch(() => { })
       .then(() => apiRequest('/api/workspace', { method: 'PUT', body: payload }))
       .then(data => {
         if (!data?.workspace || !state) return;
@@ -142,7 +142,7 @@
             render();
           }
         }
-      } catch {}
+      } catch { }
     }, 6000);
   }
 
@@ -234,7 +234,7 @@
     document.querySelector('#app-shell').hidden = true;
     authRoot.hidden = false;
     const registering = authMode === 'register';
-    authRoot.innerHTML = `<div class="auth-story"><div class="auth-brand"><span class="brand-mark">n</span>nexo</div><div class="auth-story-copy"><div class="eyebrow">ATENCIÓN CONECTADA</div><h1>Tu negocio, siempre cerca de tus clientes.</h1><p>Centralizá consultas, documentos, respuestas con IA y contactos en un espacio sencillo para tu equipo.</p><div class="auth-benefits"><div class="auth-benefit"><span class="auth-check">✓</span>Base de conocimiento con FAQs, URLs y documentos</div><div class="auth-benefit"><span class="auth-check">✓</span>Widget web con sugerencias, historial y CSAT</div><div class="auth-benefit"><span class="auth-check">✓</span>Derivación a humano con pausa automática del bot</div><div class="auth-benefit"><span class="auth-check">✓</span>Multi-proveedor de IA y listo para Supabase</div></div></div><div class="auth-story-foot">Nexo · Atención inteligente para tu negocio.</div></div><div class="auth-form-side"><section class="auth-card"><h2>${registering ? 'Creá tu espacio' : 'Qué bueno verte'}</h2><p>${registering ? 'Registrá tu cuenta y empezá a configurar el asistente.' : 'Iniciá sesión para entrar al espacio de tu negocio.'}</p>${error ? `<div class="auth-error">${escapeHtml(error)}</div>` : ''}<form class="auth-form" id="auth-form">${registering ? `${field('Tu nombre','name','','text','Nombre y apellido',true)}${field('Nombre del negocio','businessName','','text','Por ejemplo, Estudio Norte',true)}` : ''}${field('Correo electrónico','email','','email','nombre@correo.com',true)}${field('Contraseña','password','','password',registering ? '10 caracteres como mínimo' : 'Tu contraseña',true)}${registering ? '<div class="field-hint">La contraseña debe tener al menos 10 caracteres.</div>' : ''}<button class="btn btn-primary auth-submit" type="submit">${registering ? 'Crear cuenta y espacio' : 'Iniciar sesión'} <span>→</span></button></form><div class="auth-switch">${registering ? '¿Ya tenés cuenta?' : '¿Todavía no tenés cuenta?'} <button data-action="auth-toggle">${registering ? 'Iniciá sesión' : 'Crear un espacio'}</button></div><div class="auth-local-note">Cada cuenta tiene un espacio privado aislado para organizar la atención de su negocio.</div></section></div>`;
+    authRoot.innerHTML = `<div class="auth-story"><div class="auth-brand"><span class="brand-mark">n</span>nexo</div><div class="auth-story-copy"><div class="eyebrow">ATENCIÓN CONECTADA</div><h1>Tu negocio, siempre cerca de tus clientes.</h1><p>Centralizá consultas, documentos, respuestas con IA y contactos en un espacio sencillo para tu equipo.</p><div class="auth-benefits"><div class="auth-benefit"><span class="auth-check">✓</span>Base de conocimiento con FAQs, URLs y documentos</div><div class="auth-benefit"><span class="auth-check">✓</span>Widget web con sugerencias, historial y CSAT</div><div class="auth-benefit"><span class="auth-check">✓</span>Derivación a humano con pausa automática del bot</div><div class="auth-benefit"><span class="auth-check">✓</span>Multi-proveedor de IA y listo para Supabase</div></div></div><div class="auth-story-foot">Nexo · Atención inteligente para tu negocio.</div></div><div class="auth-form-side"><section class="auth-card"><h2>${registering ? 'Creá tu espacio' : 'Qué bueno verte'}</h2><p>${registering ? 'Registrá tu cuenta y empezá a configurar el asistente.' : 'Iniciá sesión para entrar al espacio de tu negocio.'}</p>${error ? `<div class="auth-error">${escapeHtml(error)}</div>` : ''}<form class="auth-form" id="auth-form">${registering ? `${field('Tu nombre', 'name', '', 'text', 'Nombre y apellido', true)}${field('Nombre del negocio', 'businessName', '', 'text', 'Por ejemplo, Estudio Norte', true)}` : ''}${field('Correo electrónico', 'email', '', 'email', 'nombre@correo.com', true)}${field('Contraseña', 'password', '', 'password', registering ? '10 caracteres como mínimo' : 'Tu contraseña', true)}${registering ? '<div class="field-hint">La contraseña debe tener al menos 10 caracteres.</div>' : ''}<button class="btn btn-primary auth-submit" type="submit">${registering ? 'Crear cuenta y espacio' : 'Iniciar sesión'} <span>→</span></button></form><div class="auth-switch">${registering ? '¿Ya tenés cuenta?' : '¿Todavía no tenés cuenta?'} <button data-action="auth-toggle">${registering ? 'Iniciá sesión' : 'Crear un espacio'}</button></div><div class="auth-local-note">Cada cuenta tiene un espacio privado aislado para organizar la atención de su negocio.</div></section></div>`;
   }
 
   function applySessionMeta(session) {
@@ -299,7 +299,7 @@
 
   async function logout() {
     stopLiveSync();
-    try { await apiRequest('/api/auth/logout', { method: 'POST', body: '{}' }); } catch {}
+    try { await apiRequest('/api/auth/logout', { method: 'POST', body: '{}' }); } catch { }
     state = null;
     currentUser = null;
     closeModal();
@@ -309,7 +309,7 @@
 
   function aiLabel() {
     if (!apiAiConfigured) return 'Modo conocimiento';
-    const map = { openai: 'OpenAI', gemini: 'Gemini', 'openai-compatible': 'IA compatible' };
+    const map = { openai: 'OpenAI', gemini: 'Gemini', openrouter: 'OpenRouter', 'openai-compatible': 'OpenRouter / IA' };
     return `${map[apiAiProvider] || 'IA'} (${apiAiModel || 'activo'})`;
   }
 
@@ -357,10 +357,10 @@
         </section>
         <section class="panel"><div class="panel-head"><div><h2 class="panel-title">Estado de la plataforma</h2><div class="panel-subtitle">Capacidades listas en tu instalación</div></div><button class="text-link" data-view="integrations">Ver todas</button></div>
           ${[
-            ['▤', 'Base de datos', storageMode === 'supabase' ? 'Supabase (PostgreSQL) conectado' : 'Archivo local (listo para Supabase)', storageMode === 'supabase' ? 'Activa' : 'Local', storageMode === 'supabase'],
-            ['✳', 'IA multi-proveedor', apiAiConfigured ? aiLabel() : 'OpenAI, Gemini o API compatible', apiAiConfigured ? 'Activa' : 'Opcional', apiAiConfigured],
-            ['⌂', 'Widget web + CSAT', 'Historial, sugerencias y derivación a humano', 'Activa', true]
-          ].map(x => `<div class="connect-row"><div class="connect-icon">${x[0]}</div><div class="connect-copy"><strong>${x[1]}</strong><small>${escapeHtml(x[2])}</small></div><span class="status-pill ${x[4] ? 'status-green' : 'status-muted'}">${x[3]}</span></div>`).join('')}
+        ['▤', 'Base de datos', storageMode === 'supabase' ? 'Supabase (PostgreSQL) conectado' : 'Archivo local (listo para Supabase)', storageMode === 'supabase' ? 'Activa' : 'Local', storageMode === 'supabase'],
+        ['✳', 'IA multi-proveedor', apiAiConfigured ? aiLabel() : 'OpenAI, Gemini o API compatible', apiAiConfigured ? 'Activa' : 'Opcional', apiAiConfigured],
+        ['⌂', 'Widget web + CSAT', 'Historial, sugerencias y derivación a humano', 'Activa', true]
+      ].map(x => `<div class="connect-row"><div class="connect-icon">${x[0]}</div><div class="connect-copy"><strong>${x[1]}</strong><small>${escapeHtml(x[2])}</small></div><span class="status-pill ${x[4] ? 'status-green' : 'status-muted'}">${x[3]}</span></div>`).join('')}
         </section>
       </div>`;
   }
@@ -429,7 +429,7 @@
     const msgs = state.sandboxMessages;
     const b = state.business;
     const chips = (b.suggestions && b.suggestions.length) ? b.suggestions : ['¿Qué horarios tienen?', '¿Cuáles son los precios?', 'Quiero hablar con una persona'];
-    return `${pageHead('Tu asistente', 'Probá el chat y personalizá comportamiento, apariencia y widget web.', `${actionButton('Probar widget real ↗', 'open-demo')}${actionButton('Copiar código', 'widget-code')}<span class="status-pill ${apiAiConfigured ? 'status-green' : 'status-amber'}">${escapeHtml(aiLabel())}</span>`)}
+    return `${pageHead('Tu asistente', 'Probá el chat y personalizá comportamiento, alcance estricto de servicio y widget web.', `${actionButton('Probar conexión IA', 'test-ai')}${actionButton('Probar widget real ↗', 'open-demo')}${actionButton('Copiar código', 'widget-code')}<span class="status-pill ${apiAiConfigured ? 'status-green' : 'status-amber'}">${escapeHtml(aiLabel())}</span>`)}
       <div class="content-layout"><div><div class="chat-preview" style="--assistant-color:${safeColor(b.color)}"><div class="chat-preview-head"><div class="assistant-orb">✣</div><div><strong>${escapeHtml(b.assistantName)}</strong><small>${escapeHtml(b.name)} · prueba en vivo</small></div></div>
         <div class="chat-messages" id="sandbox-messages"><p class="chat-note">${escapeHtml(b.greeting)}</p>${msgs.map(m => `<div class="chat-bubble ${m.from === 'user' ? 'user' : ''}">${escapeHtml(m.text)}${m.from === 'assistant' ? `<small style="display:block;opacity:.7;margin-top:5px;font-size:8px">${m.mode === 'ia' ? 'Respuesta con IA' : m.mode === 'derivacion' ? 'Derivación a humano' : 'Respuesta con conocimiento'}</small>` : ''}</div>`).join('')}</div>
         <form id="chat-form" class="chat-input-row"><input name="message" placeholder="Escribí una consulta…" autocomplete="off" required /><button class="btn btn-primary btn-sm" type="submit" aria-label="Enviar consulta">Enviar ↗</button></form></div>
@@ -443,6 +443,8 @@
         <div class="field"><label for="assistant-suggestions">Sugerencias iniciales (una por línea)</label><textarea id="assistant-suggestions" name="suggestions" placeholder="¿Qué horarios tienen?&#10;¿Cuáles son los precios?">${escapeHtml((b.suggestions || []).join('\n'))}</textarea></div>
         <div class="field"><label for="assistant-instructions">Instrucciones extra para la IA</label><textarea id="assistant-instructions" name="customInstructions" placeholder="Ej: Ofrecé siempre dejar el teléfono si piden presupuesto a medida.">${escapeHtml(b.customInstructions || '')}</textarea></div>
         <div class="field"><label for="assistant-handoff">Mensaje al derivar a humano</label><textarea id="assistant-handoff" name="handoffMessage">${escapeHtml(b.handoffMessage || '')}</textarea></div>
+        <div class="field"><label for="assistant-offtopic">Respuesta ante preguntas fuera del servicio</label><textarea id="assistant-offtopic" name="offTopicMessage" placeholder="Solo puedo responder consultas sobre nuestros servicios.">${escapeHtml(b.offTopicMessage || '')}</textarea></div>
+        <label class="toggle-row"><span><strong>Solo responder sobre el servicio</strong><small>Rechaza preguntas ajenas al negocio y sus servicios.</small></span><span class="toggle"><input name="strictServiceOnly" type="checkbox" ${b.strictServiceOnly !== false ? 'checked' : ''} /><span></span></span></label>
         <div class="field"><label for="assistant-domains">Dominios permitidos (opcional, uno por línea)</label><textarea id="assistant-domains" name="allowedDomains" placeholder="mitienda.com&#10;www.mitienda.com">${escapeHtml((b.allowedDomains || []).join('\n'))}</textarea><span class="field-hint">Dejalo vacío para permitir incrustar el widget en cualquier sitio.</span></div>
         <div class="field"><label for="assistant-color">Color principal</label><input id="assistant-color" name="color" type="color" value="${safeColor(b.color)}" style="height:36px;padding:4px" /></div>
         <label class="toggle-row"><span><strong>Asistente habilitado</strong><small>Visible para el widget web.</small></span><span class="toggle"><input name="enabled" type="checkbox" ${b.enabled ? 'checked' : ''} /><span></span></span></label>
@@ -686,6 +688,7 @@
     const id = target.dataset.id;
     if (action === 'go-assistant') setView('assistant');
     else if (action === 'go-knowledge') setView('knowledge');
+    else if (action === 'test-ai') testAiFromPanel(target);
     else if (action === 'open-demo') window.open(`/demo/${encodeURIComponent(state.publicId)}`, '_blank', 'noopener');
     else if (action === 'open-conversation') { state.selectedConversation = id; setView('inbox'); }
     else if (action === 'business-settings') openBusinessSettings();
@@ -748,6 +751,18 @@
       const pending = state.conversations.filter(c => c.needsHuman && c.status !== 'Resuelta');
       if (pending.length) { state.selectedConversation = pending[0].id; setView('inbox'); showToast(`${pending.length} conversación(es) esperando atención humana.`); }
       else showToast('No tenés alertas pendientes de derivación.');
+    }
+  }
+
+  async function testAiFromPanel(button) {
+    if (button) { button.disabled = true; button.textContent = 'Probando IA…'; }
+    try {
+      const data = await apiRequest('/api/ai/test', { method: 'POST', body: '{}' });
+      showToast(`IA conectada correctamente: ${data.provider} (${data.model}).`);
+    } catch (error) {
+      showToast(error.message || 'No se pudo conectar con la IA.');
+    } finally {
+      if (button) { button.disabled = false; button.textContent = 'Probar conexión IA'; }
     }
   }
 
@@ -823,6 +838,8 @@
       state.business.proactiveMessage = String(fd.get('proactiveMessage') || '').trim();
       state.business.customInstructions = String(fd.get('customInstructions') || '').trim();
       state.business.handoffMessage = String(fd.get('handoffMessage') || '').trim();
+      state.business.offTopicMessage = String(fd.get('offTopicMessage') || '').trim();
+      state.business.strictServiceOnly = fd.has('strictServiceOnly');
       state.business.suggestions = String(fd.get('suggestions') || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean).slice(0, 6);
       state.business.allowedDomains = String(fd.get('allowedDomains') || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean).slice(0, 20);
       state.business.color = String(fd.get('color') || '#348365');

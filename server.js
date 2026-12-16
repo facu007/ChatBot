@@ -9,7 +9,7 @@ loadEnvFile();
 
 const { createStorage } = require('./lib/storage');
 const { cleanString, chunkText, fetchUrlKnowledge, detectTopicAndSentiment } = require('./lib/knowledge');
-const { getAiStatus, generateReply } = require('./lib/ai');
+const { getAiStatus, generateReply, testAiConnection } = require('./lib/ai');
 
 const storage = createStorage({ rootDir: ROOT });
 const PORT = Number(process.env.PORT || 3000);
@@ -51,6 +51,8 @@ function newWorkspace(name, publicId) {
       greeting: `¡Hola! Soy el asistente de ${name}. ¿En qué te puedo ayudar?`,
       proactiveMessage: '¿Tenés alguna consulta? Escribinos acá.',
       handoffMessage: `Ya derivé tu consulta al equipo de ${name}. Un asesor va a responderte por este chat en cuanto esté disponible.`,
+      offTopicMessage: `Solo puedo responder consultas relacionadas con los servicios y la información de ${name}. ¿En qué servicio te puedo ayudar?`,
+      strictServiceOnly: true,
       fallbackMessage: '',
       customInstructions: '',
       color: '#348365',
@@ -102,6 +104,8 @@ function cleanWorkspace(input, current) {
     greeting: cleanString(b.greeting, 1000),
     proactiveMessage: cleanString(b.proactiveMessage, 220),
     handoffMessage: cleanString(b.handoffMessage, 600),
+    offTopicMessage: cleanString(b.offTopicMessage, 600),
+    strictServiceOnly: b.strictServiceOnly !== false,
     fallbackMessage: cleanString(b.fallbackMessage, 600),
     customInstructions: cleanString(b.customInstructions, 3000),
     color,
@@ -624,6 +628,14 @@ async function handleRequest(req, res) {
       const updated = cleanWorkspace(auth.workspace, auth.workspace);
       await storage.saveBusiness(auth.user.businessId, updated);
       json(res, 200, { workspace: updated });
+      return;
+    }
+
+    // AI connection test (Gemini / OpenAI / compatible)
+    if (pathname === '/api/ai/test' && req.method === 'POST') {
+      const auth = await needAuth(req, res); if (!auth) return;
+      const result = await testAiConnection();
+      json(res, result.ok ? 200 : 400, result);
       return;
     }
 
