@@ -10,6 +10,7 @@ loadEnvFile();
 const { createStorage } = require('./lib/storage');
 const { cleanString, chunkText, fetchUrlKnowledge, detectTopicAndSentiment } = require('./lib/knowledge');
 const { getAiStatus, generateReply, testAiConnection } = require('./lib/ai');
+const { safeEqual, verifyMetaSignature, parseMetaWebhookPayload, sendMetaMessage } = require('./lib/meta');
 
 const storage = createStorage({ rootDir: ROOT });
 const PORT = Number(process.env.PORT || 3000);
@@ -64,6 +65,13 @@ function newWorkspace(name, publicId) {
         'Gracias por escribirnos. Te confirmo ese dato en unos minutos.',
         '¿Podrías dejarnos tu teléfono o correo para continuar?'
       ],
+      channels: {
+        metaVerifyToken: crypto.randomBytes(12).toString('hex'),
+        metaAppSecret: '',
+        whatsapp: { enabled: false, phoneNumberId: '', accessToken: '' },
+        instagram: { enabled: false, accountId: '', accessToken: '' },
+        messenger: { enabled: false, pageId: '', accessToken: '' }
+      },
       enabled: true
     },
     services: [],
@@ -81,6 +89,33 @@ function newWorkspace(name, publicId) {
 function cleanStringArray(value, maxItems, maxLen) {
   if (!Array.isArray(value)) return [];
   return value.map(item => cleanString(item, maxLen)).filter(Boolean).slice(0, maxItems);
+}
+
+function cleanChannels(input, current) {
+  const cur = current && typeof current === 'object' ? current : {};
+  const src = input && typeof input === 'object' ? input : cur;
+  const wa = src.whatsapp && typeof src.whatsapp === 'object' ? src.whatsapp : (cur.whatsapp || {});
+  const ig = src.instagram && typeof src.instagram === 'object' ? src.instagram : (cur.instagram || {});
+  const ms = src.messenger && typeof src.messenger === 'object' ? src.messenger : (cur.messenger || {});
+  return {
+    metaVerifyToken: cleanString(src.metaVerifyToken, 80) || cleanString(cur.metaVerifyToken, 80) || crypto.randomBytes(12).toString('hex'),
+    metaAppSecret: cleanString(src.metaAppSecret, 160),
+    whatsapp: {
+      enabled: Boolean(wa.enabled),
+      phoneNumberId: cleanString(wa.phoneNumberId, 80),
+      accessToken: cleanString(wa.accessToken, 500)
+    },
+    instagram: {
+      enabled: Boolean(ig.enabled),
+      accountId: cleanString(ig.accountId, 80),
+      accessToken: cleanString(ig.accessToken, 500)
+    },
+    messenger: {
+      enabled: Boolean(ms.enabled),
+      pageId: cleanString(ms.pageId, 80),
+      accessToken: cleanString(ms.accessToken, 500)
+    }
+  };
 }
 
 function cleanWorkspace(input, current) {
@@ -115,6 +150,7 @@ function cleanWorkspace(input, current) {
       ? cleanStringArray(b.allowedDomains, 20, 120).map(d => d.toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, ''))
       : (curBiz.allowedDomains || []),
     quickReplies: Array.isArray(b.quickReplies) ? cleanStringArray(b.quickReplies, 12, 300) : (curBiz.quickReplies || []),
+    channels: cleanChannels(b.channels, curBiz.channels),
     enabled: b.enabled !== false
   };
 
@@ -164,6 +200,9 @@ function cleanWorkspace(input, current) {
     name: cleanString(c?.name, 120),
     initials: cleanString(c?.initials, 10),
     channel: cleanString(c?.channel, 100),
+    channelKey: ['whatsapp', 'instagram', 'messenger'].includes(c?.channelKey) ? c.channelKey : '',
+    externalUserId: cleanString(c?.externalUserId, 120),
+    processedIds: Array.isArray(c?.processedIds) ? cleanStringArray(c.processedIds, 60, 140) : [],
     status: ['Abierta', 'Pendiente', 'Resuelta'].includes(c?.status) ? c.status : 'Abierta',
     time: cleanString(c?.time, 40) || new Date().toISOString(),
     topic: cleanString(c?.topic, 200) || 'Consulta general',
@@ -207,10 +246,11 @@ function mergeServerWidgetData(cleaned, current) {
   const missingWidgetLeads = (current.leads || []).filter(l => l.source === 'Widget web' && !incomingLeadIds.has(l.id));
   const leads = [...missingWidgetLeads, ...cleaned.leads].slice(0, 5000);
 
+  const EXTERNAL_CHANNELS = new Set(['Widget web', 'WhatsApp', 'Instagram', 'Messenger']);
   const incomingConvs = new Map(cleaned.conversations.map(c => [c.id, c]));
   const extraWidgetConvs = [];
   for (const existing of (current.conversations || [])) {
-    if (existing.channel !== 'Widget web') continue;
+    if (!EXTERNAL_CHANNELS.has(existing.channel)) continue;
     const incoming = incomingConvs.get(existing.id);
     if (!incoming) {
       extraWidgetConvs.push(existing);
@@ -306,12 +346,16 @@ function consumeLimit(key, max, windowMs) {
   entry.count += 1; return entry.count <= max;
 }
 
-async function bodyJson(req) {
+async function bodyRawAndJson(req) {
   if (req.body !== undefined) {
-    const raw = typeof req.body === 'string' ? req.body : JSON.stringify(req.body);
-    if (Buffer.byteLength(raw || '', 'utf8') > MAX_BODY) throw Object.assign(new Error('La solicitud es demasiado grande.'), { status: 413 });
-    try { return typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {}); }
-    catch { throw Object.assign(new Error('El contenido no es JSON válido.'), { status: 400 }); }
+    const rawStr = typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {});
+    if (Buffer.byteLength(rawStr, 'utf8') > MAX_BODY) throw Object.assign(new Error('La solicitud es demasiado grande.'), { status: 413 });
+    try {
+      const jsonBody = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+      return { raw: Buffer.from(rawStr, 'utf8'), json: jsonBody };
+    } catch {
+      throw Object.assign(new Error('El contenido no es JSON válido.'), { status: 400 });
+    }
   }
   const chunks = []; let size = 0;
   for await (const chunk of req) {
@@ -319,8 +363,14 @@ async function bodyJson(req) {
     if (size > MAX_BODY) throw Object.assign(new Error('La solicitud es demasiado grande.'), { status: 413 });
     chunks.push(chunk);
   }
-  try { return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); }
+  const raw = Buffer.concat(chunks);
+  try { return { raw, json: JSON.parse(raw.toString('utf8') || '{}') }; }
   catch { throw Object.assign(new Error('El JSON recibido no es válido.'), { status: 400 }); }
+}
+
+async function bodyJson(req) {
+  const parsed = await bodyRawAndJson(req);
+  return parsed.json;
 }
 
 async function needAuth(req, res) {
@@ -337,6 +387,9 @@ function appendConversation(workspace, id, name, channel, userMessage, answer, m
       name,
       initials: name.split(/\s+/).slice(0, 2).map(x => x[0] || '').join('').toUpperCase(),
       channel,
+      channelKey: meta.channelKey || '',
+      externalUserId: meta.externalUserId || '',
+      processedIds: [],
       status: 'Abierta',
       time: new Date().toISOString(),
       topic: meta.topic || 'Consulta general',
@@ -451,7 +504,7 @@ async function handleRequest(req, res) {
 
   const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
   const ip = forwarded || req.socket?.remoteAddress || 'unknown';
-  const publicPath = pathname.startsWith('/api/public/') || pathname === '/widget.js';
+  const publicPath = pathname.startsWith('/api/public/') || pathname.startsWith('/api/webhooks/') || pathname === '/widget.js';
   if (publicPath) res.setHeader('Access-Control-Allow-Origin', '*');
   if (req.method === 'OPTIONS' && pathname.startsWith('/api/public/')) {
     res.writeHead(204, {
@@ -636,6 +689,172 @@ async function handleRequest(req, res) {
       const auth = await needAuth(req, res); if (!auth) return;
       const result = await testAiConnection();
       json(res, result.ok ? 200 : 400, result);
+      return;
+    }
+
+    // Human reply from Inbox (persists + dispatches outbound to WhatsApp/Instagram/Messenger)
+    const convReply = pathname.match(/^\/api\/conversations\/([a-zA-Z0-9_-]{2,100})\/reply$/);
+    if (convReply && req.method === 'POST') {
+      const auth = await needAuth(req, res); if (!auth) return;
+      const body = await bodyJson(req);
+      const text = cleanString(body.text, 4000);
+      if (!text) { json(res, 400, { error: 'Escribí una respuesta.' }); return; }
+      const conv = auth.workspace.conversations.find(c => c.id === convReply[1]);
+      if (!conv) { json(res, 404, { error: 'Conversación no encontrada.' }); return; }
+
+      let delivered = true;
+      let deliveryError = '';
+      if (['whatsapp', 'instagram', 'messenger'].includes(conv.channelKey) && conv.externalUserId) {
+        const channelConfig = auth.workspace.business.channels?.[conv.channelKey];
+        const sent = await sendMetaMessage({
+          channelKey: conv.channelKey,
+          channelConfig,
+          recipientId: conv.externalUserId,
+          text
+        });
+        delivered = sent.ok;
+        deliveryError = sent.error || '';
+      }
+
+      conv.messages.push({ from: 'human', text, time: new Date().toISOString() });
+      conv.messages = conv.messages.slice(-200);
+      conv.time = new Date().toISOString();
+      conv.botPaused = true;
+      conv.needsHuman = false;
+      if (conv.status === 'Resuelta') conv.status = 'Abierta';
+
+      const updated = cleanWorkspace(auth.workspace, auth.workspace);
+      await storage.saveBusiness(auth.user.businessId, updated);
+      json(res, 200, { workspace: updated, delivered, deliveryError });
+      return;
+    }
+
+    // Simulate incoming social message (WhatsApp / Instagram / Messenger) from panel
+    if (pathname === '/api/channels/test' && req.method === 'POST') {
+      const auth = await needAuth(req, res); if (!auth) return;
+      const body = await bodyJson(req);
+      const channelKey = ['whatsapp', 'instagram', 'messenger'].includes(body.channelKey) ? body.channelKey : 'whatsapp';
+      const channelLabel = channelKey === 'whatsapp' ? 'WhatsApp' : channelKey === 'instagram' ? 'Instagram' : 'Messenger';
+      const message = cleanString(body.message, 2000);
+      const senderName = cleanString(body.senderName, 80) || `Cliente ${channelLabel}`;
+      if (!message) { json(res, 400, { error: 'Escribí un mensaje de prueba.' }); return; }
+
+      const convId = `sim_${channelKey}`;
+      const existing = auth.workspace.conversations.find(c => c.id === convId);
+      const history = existing?.messages.slice(-10) || [];
+      let reply = null;
+      if (existing?.botPaused) {
+        const conv = appendConversation(auth.workspace, convId, senderName, channelLabel, message, null, 'humano', { channelKey, externalUserId: '', ...detectTopicAndSentiment(message) });
+        conv.status = 'Pendiente';
+        conv.needsHuman = true;
+      } else {
+        reply = await generateReply(message, auth.workspace, history);
+        const conv = appendConversation(auth.workspace, convId, senderName, channelLabel, message, reply.answer, reply.mode, { channelKey, externalUserId: '', ...reply });
+        if (reply.handoff) { conv.botPaused = true; conv.needsHuman = true; conv.status = 'Pendiente'; }
+      }
+      auth.workspace.selectedConversation = convId;
+      const updated = cleanWorkspace(auth.workspace, auth.workspace);
+      await storage.saveBusiness(auth.user.businessId, updated);
+      json(res, 200, { workspace: updated, reply });
+      return;
+    }
+
+    // Meta Unified Webhook Verification (WhatsApp / Instagram / Messenger)
+    const metaWebhook = pathname.match(/^\/api\/webhooks\/meta\/([a-f0-9]{36})$/);
+    if (metaWebhook && req.method === 'GET') {
+      const record = await storage.getBusinessByPublicId(metaWebhook[1]);
+      if (!record) { res.writeHead(404); res.end('Not found'); return; }
+      const workspace = cleanWorkspace(record.workspace, record.workspace);
+      const url = new URL(req.url, `http://${host}`);
+      const mode = url.searchParams.get('hub.mode');
+      const token = url.searchParams.get('hub.verify_token');
+      const challenge = url.searchParams.get('hub.challenge') || '';
+      const expected = workspace.business.channels?.metaVerifyToken || process.env.META_WEBHOOK_VERIFY_TOKEN || '';
+      if (mode === 'subscribe' && expected && safeEqual(token, expected)) {
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end(challenge);
+        return;
+      }
+      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Forbidden');
+      return;
+    }
+
+    // Meta Unified Webhook Receiver (WhatsApp / Instagram / Messenger)
+    if (metaWebhook && req.method === 'POST') {
+      const record = await storage.getBusinessByPublicId(metaWebhook[1]);
+      if (!record) { json(res, 404, { error: 'Asistente no encontrado.' }); return; }
+      const workspace = cleanWorkspace(record.workspace, record.workspace);
+      const { raw, json: body } = await bodyRawAndJson(req);
+      const appSecret = workspace.business.channels?.metaAppSecret || process.env.META_APP_SECRET || '';
+      if (appSecret && !verifyMetaSignature(raw, req.headers['x-hub-signature-256'], appSecret)) {
+        json(res, 403, { error: 'Firma Meta inválida.' });
+        return;
+      }
+
+      const events = parseMetaWebhookPayload(body);
+      let processed = 0;
+      let outboundErrors = [];
+
+      for (const ev of events) {
+        const channelConfig = workspace.business.channels?.[ev.channelKey];
+        if (!channelConfig?.enabled || !workspace.business.enabled) continue;
+
+        const convId = `meta_${ev.channelKey}_${ev.externalUserId}`;
+        const existing = workspace.conversations.find(c => c.id === convId);
+        if (existing?.processedIds?.includes(ev.messageId)) continue;
+
+        if (existing?.botPaused) {
+          const meta = detectTopicAndSentiment(ev.text);
+          const conv = appendConversation(workspace, convId, ev.senderName, ev.channelLabel, ev.text, null, 'humano', {
+            channelKey: ev.channelKey,
+            externalUserId: ev.externalUserId,
+            ...meta
+          });
+          conv.processedIds = [...(conv.processedIds || []), ev.messageId].slice(-60);
+          conv.status = 'Pendiente';
+          conv.needsHuman = true;
+          processed += 1;
+          continue;
+        }
+
+        const history = existing?.messages.slice(-10) || [];
+        const reply = await generateReply(ev.text, workspace, history);
+        const conv = appendConversation(workspace, convId, ev.senderName, ev.channelLabel, ev.text, reply.answer, reply.mode, {
+          channelKey: ev.channelKey,
+          externalUserId: ev.externalUserId,
+          ...reply
+        });
+        conv.processedIds = [...(conv.processedIds || []), ev.messageId].slice(-60);
+        if (reply.handoff) {
+          conv.botPaused = true;
+          conv.needsHuman = true;
+          conv.status = 'Pendiente';
+        } else {
+          conv.status = 'Abierta';
+        }
+
+        const effectiveConfig = {
+          ...channelConfig,
+          phoneNumberId: channelConfig.phoneNumberId || ev.recipientMetaId,
+          accountId: channelConfig.accountId || ev.recipientMetaId,
+          pageId: channelConfig.pageId || ev.recipientMetaId
+        };
+        const sent = await sendMetaMessage({
+          channelKey: ev.channelKey,
+          channelConfig: effectiveConfig,
+          recipientId: ev.externalUserId,
+          text: reply.answer
+        });
+        if (!sent.ok) outboundErrors.push(`${ev.channelLabel}: ${sent.error}`);
+        processed += 1;
+      }
+
+      if (processed > 0) {
+        const updated = cleanWorkspace(workspace, workspace);
+        await storage.saveBusiness(record.businessId, updated);
+      }
+      json(res, 200, { ok: true, processed, outboundErrors });
       return;
     }
 

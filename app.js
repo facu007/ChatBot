@@ -385,7 +385,7 @@
     const agentFirstName = escapeHtml(currentUser?.name?.split(/\s+/)[0] || 'Equipo');
     const quickReplies = state.business.quickReplies || [];
 
-    const chat = conversation ? `<div class="conversation-layout"><div class="conversation-list"><div class="conversation-list-head"><strong>Conversaciones</strong><p>${state.conversations.length} conversaciones · sincronizado</p><label class="toolbar-search"><span>⌕</span><input id="inbox-search" value="${escapeHtml(searchTerm)}" placeholder="Buscar conversación" /></label></div>${list.length ? list.map(c => `<div class="conversation-row ${c.id === conversation.id ? 'selected' : ''}" data-action="select-conversation" data-id="${escapeHtml(c.id)}"><div class="conversation-row-top"><div class="person-avatar">${escapeHtml(c.initials || initials(c.name))}</div><strong>${escapeHtml(c.name)}</strong><time>${dateLabel(c.time)}</time></div><p>${escapeHtml(c.messages.at(-1)?.text || c.topic || '')}</p><div class="badge-row" style="margin-left:36px">${c.needsHuman ? '<span class="mini-badge danger">Requiere humano</span>' : ''}${c.botPaused ? '<span class="mini-badge warn">Bot pausado</span>' : ''}${c.rating ? `<span class="mini-badge star">★ ${c.rating}/5</span>` : ''}</div></div>`).join('') : emptyState('No encontramos resultados', 'Probá con otro nombre o consulta.')}</div>
+    const chat = conversation ? `<div class="conversation-layout"><div class="conversation-list"><div class="conversation-list-head"><strong>Conversaciones</strong><p>${state.conversations.length} conversaciones · sincronizado</p><label class="toolbar-search"><span>⌕</span><input id="inbox-search" value="${escapeHtml(searchTerm)}" placeholder="Buscar conversación" /></label></div>${list.length ? list.map(c => `<div class="conversation-row ${c.id === conversation.id ? 'selected' : ''}" data-action="select-conversation" data-id="${escapeHtml(c.id)}"><div class="conversation-row-top"><div class="person-avatar">${escapeHtml(c.initials || initials(c.name))}</div><strong>${escapeHtml(c.name)}</strong><time>${dateLabel(c.time)}</time></div><p>${escapeHtml(c.messages.at(-1)?.text || c.topic || '')}</p><div class="badge-row" style="margin-left:36px">${c.channel ? `<span class="mini-badge">${escapeHtml(c.channel)}</span>` : ''}${c.needsHuman ? '<span class="mini-badge danger">Requiere humano</span>' : ''}${c.botPaused ? '<span class="mini-badge warn">Bot pausado</span>' : ''}${c.rating ? `<span class="mini-badge star">★ ${c.rating}/5</span>` : ''}</div></div>`).join('') : emptyState('No encontramos resultados', 'Probá con otro nombre o consulta.')}</div>
       <div class="conversation-thread"><div class="thread-head"><div class="person-avatar">${escapeHtml(conversation.initials || initials(conversation.name))}</div><div class="thread-head-copy"><strong>${escapeHtml(conversation.name)}</strong><small>${escapeHtml(conversation.channel || 'Web')} · ${escapeHtml(conversation.status)} · ${conversation.botPaused ? 'Control humano' : 'Bot activo'}</small></div><div class="thread-actions"><button class="btn btn-sm" data-action="toggle-bot-pause" data-id="${escapeHtml(conversation.id)}">${conversation.botPaused ? '▶ Reanudar bot' : '⏸ Pausar bot'}</button><button class="btn btn-sm" data-action="mark-resolved" data-id="${escapeHtml(conversation.id)}">${conversation.status === 'Resuelta' ? 'Reabrir' : '✓ Resolver'}</button><button class="btn btn-sm" data-action="create-lead-from-thread" data-id="${escapeHtml(conversation.id)}">♙ Lead</button></div></div>
         <div class="thread-body"><div class="thread-date">${new Date(conversation.time).toLocaleDateString('es-AR', { day: 'numeric', month: 'long' })}</div>${conversation.messages.map(m => `<div class="message ${m.from === 'human' ? 'outgoing' : ''} ${m.mode === 'derivacion' ? 'bot-system' : ''}"><div class="message-bubble">${escapeHtml(m.text)}</div><time>${new Date(m.time).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}${m.from === 'human' ? ` · ${agentFirstName}` : m.from === 'assistant' ? ` · ${escapeHtml(state.business.assistantName)}` : ''}</time></div>`).join('')}</div>
         ${quickReplies.length ? `<div class="quick-replies">${quickReplies.map(r => `<button type="button" class="quick-reply-chip" data-action="insert-quick-reply" data-text="${escapeHtml(r)}" title="${escapeHtml(r)}">${escapeHtml(r)}</button>`).join('')}</div>` : ''}
@@ -453,17 +453,21 @@
   }
 
   function renderIntegrations() {
+    const ch = state.business.channels || {};
+    const waActive = Boolean(ch.whatsapp?.enabled && ch.whatsapp?.phoneNumberId && ch.whatsapp?.accessToken);
+    const igActive = Boolean(ch.instagram?.enabled && ch.instagram?.accessToken);
+    const msActive = Boolean(ch.messenger?.enabled && ch.messenger?.accessToken);
     const integrations = [
-      ['⌂', 'Widget web pro', 'Chat incrustable con historial de sesión, sugerencias, burbuja proactiva, derivación a humano y CSAT.', 'Activa', true, 'widget-code', 'Copiar código'],
-      ['▤', 'Base de datos (Supabase)', storageMode === 'supabase' ? 'Conectado a Supabase PostgreSQL vía REST seguro con RLS.' : 'Usando archivo local. Agregá SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY para producción en Vercel.', storageMode === 'supabase' ? 'Activa' : 'Configurable', storageMode === 'supabase', 'integration-info', 'Ver guía'],
-      ['✳', 'IA multi-proveedor', apiAiConfigured ? `Activo con ${aiLabel()}.` : 'Compatible con OpenAI, Google Gemini, Groq, OpenRouter u Ollama desde .env.', apiAiConfigured ? 'Activa' : 'Opcional', apiAiConfigured, 'integration-info', 'Ver requisitos'],
-      ['▧', 'Importador web y documentos', 'Ingestión de URLs con protección SSRF y carga de archivos .txt/.md/.csv/.json en Base de conocimiento.', 'Activa', true, 'go-knowledge', 'Abrir fuentes'],
-      ['◉', 'WhatsApp Business', 'Canal externo vía Meta WhatsApp Cloud API (requiere cuenta de Meta Business y webhook HTTPS).', 'Pendiente', false, 'integration-info', 'Ver requisitos'],
-      ['▦', 'Google Calendar', 'Consulta de disponibilidad y reservas automáticas mediante OAuth de Google Cloud.', 'Pendiente', false, 'integration-info', 'Ver requisitos']
+      ['◉', 'WhatsApp Business', waActive ? 'Conectado vía Meta Cloud API. Responde mensajes y permite contestar desde tu Bandeja.' : 'Conectá tu número oficial de WhatsApp Cloud API para responder consultas del servicio 24/7.', waActive ? 'Activa' : 'Configurar', waActive, 'config-meta', 'Configurar', 'whatsapp'],
+      ['◎', 'Instagram DM', igActive ? 'Conectado vía Meta Graph API. Responde mensajes directos de tu cuenta profesional.' : 'Respondé automáticamente mensajes directos de Instagram Profesional y derivá a humano.', igActive ? 'Activa' : 'Configurar', igActive, 'config-meta', 'Configurar', 'instagram'],
+      ['◈', 'Facebook Messenger', msActive ? 'Conectado a tu Página de Facebook. Los chats llegan a tu Bandeja en vivo.' : 'Conectá tu Página de Facebook para responder consultas de clientes por Messenger.', msActive ? 'Activa' : 'Configurar', msActive, 'config-meta', 'Configurar', 'messenger'],
+      ['⌂', 'Widget web pro', 'Chat incrustable con historial de sesión, sugerencias, burbuja proactiva, derivación a humano y CSAT.', 'Activa', true, 'widget-code', 'Copiar código', ''],
+      ['▤', 'Base de datos (Supabase)', storageMode === 'supabase' ? 'Conectado a Supabase PostgreSQL vía REST seguro con RLS.' : 'Usando archivo local. Agregá SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY para producción en Vercel.', storageMode === 'supabase' ? 'Activa' : 'Configurable', storageMode === 'supabase', 'integration-info', 'Ver guía', '1'],
+      ['✳', 'IA multi-proveedor', apiAiConfigured ? `Activo con ${aiLabel()}.` : 'Compatible con OpenRouter, Gemini u OpenAI desde .env / Vercel.', apiAiConfigured ? 'Activa' : 'Opcional', apiAiConfigured, 'integration-info', 'Ver requisitos', '2']
     ];
-    return `${pageHead('Integraciones', 'Estado real de cada módulo de tu plataforma Nexo.', actionButton('Abrir demo del widget ↗', 'open-demo', true))}
-      <div class="notice" style="margin-bottom:15px"><strong>Plataforma lista para producción</strong>Widget web, Mini-RAG con URLs/documentos, derivación a humano, IA multi-proveedor y adaptador de Supabase ya están integrados en Nexo.</div>
-      <div class="grid integration-grid">${integrations.map((i, idx) => `<article class="integration-card"><div class="integration-head"><div class="integration-brand">${i[0]}</div><div><strong>${i[1]}</strong><small>${i[3]}</small></div></div><p>${escapeHtml(i[2])}</p><div class="integration-card-foot"><span class="status-pill ${i[4] ? 'status-green' : 'status-muted'}">${i[3]}</span><button class="btn btn-sm ${i[5] === 'widget-code' ? 'btn-primary' : ''}" data-action="${i[5]}" data-id="${idx}">${i[6]}</button></div></article>`).join('')}</div>`;
+    return `${pageHead('Integraciones', 'Conectá WhatsApp Business, Instagram DM, Facebook Messenger y tu sitio web en un solo lugar.', `${actionButton('Simular mensaje social', 'simulate-social')}${actionButton('Abrir demo del widget ↗', 'open-demo', true)}`)}
+      <div class="notice" style="margin-bottom:15px"><strong>Webhook unificado de Meta listo</strong>WhatsApp, Instagram y Messenger comparten el mismo webhook seguro en Nexo. Configurá tus tokens en cada tarjeta y pegá la URL + Verify Token en Meta Developers.</div>
+      <div class="grid integration-grid">${integrations.map(i => `<article class="integration-card"><div class="integration-head"><div class="integration-brand">${i[0]}</div><div><strong>${i[1]}</strong><small>${i[3]}</small></div></div><p>${escapeHtml(i[2])}</p><div class="integration-card-foot"><span class="status-pill ${i[4] ? 'status-green' : 'status-muted'}">${i[3]}</span><button class="btn btn-sm ${i[5] === 'config-meta' || i[5] === 'widget-code' ? 'btn-primary' : ''}" data-action="${i[5]}" data-id="${escapeHtml(i[7])}">${i[6]}</button></div></article>`).join('')}</div>`;
   }
 
   function renderBilling() {
@@ -644,6 +648,82 @@
     openModal(info[0], 'Guía de configuración', `<div class="notice"><strong>Cómo configurarlo</strong>${escapeHtml(info[1])}</div><div class="modal-actions"><button class="btn btn-primary" type="button" data-action="close-modal">Entendido</button></div>`);
   }
 
+  function openMetaChannelModal(channelKey) {
+    if (!state.business.channels) state.business.channels = {};
+    const ch = state.business.channels;
+    const current = ch[channelKey] || {};
+    const meta = {
+      whatsapp: { title: 'WhatsApp Business (Meta Cloud API)', idField: 'phoneNumberId', idLabel: 'Phone Number ID', idPlaceholder: 'Ej: 123456789012345', tokenLabel: 'Permanent Access Token (WhatsApp)', guide: 'En developers.facebook.com → tu App → WhatsApp → Configuration, pegá la URL del Webhook y el Verify Token, y suscribite al campo «messages».' },
+      instagram: { title: 'Instagram DM (Meta API)', idField: 'accountId', idLabel: 'Instagram Business Account ID (opcional)', idPlaceholder: 'Ej: 17841400000000000 (o vacío para usar me)', tokenLabel: 'Page / Instagram Access Token', guide: 'Vinculá tu cuenta de Instagram Profesional a una Página de Facebook. En Meta Developers → Webhooks → Instagram, pegá esta URL + Verify Token y suscribite a «messages».' },
+      messenger: { title: 'Facebook Messenger (Meta API)', idField: 'pageId', idLabel: 'Facebook Page ID (opcional)', idPlaceholder: 'Ej: 109876543210987 (o vacío para usar me)', tokenLabel: 'Page Access Token', guide: 'En Meta Developers → Messenger → Settings → Webhooks, pegá esta URL + Verify Token, conectá tu Página y suscribite a «messages».' }
+    }[channelKey];
+    if (!meta) return;
+
+    const webhookUrl = `${location.origin}/api/webhooks/meta/${state.publicId}`;
+    const verifyToken = ch.metaVerifyToken || '';
+
+    openModal(meta.title, 'Conectá este canal con tu Webhook de Meta.', `<form id="meta-channel-form">
+      <div class="field"><label>URL del Webhook (Callback URL en Meta)</label><div style="display:flex;gap:6px"><input readonly value="${escapeHtml(webhookUrl)}" /><button type="button" class="btn btn-sm" data-action="copy-text" data-text="${escapeHtml(webhookUrl)}">Copiar</button></div></div>
+      <div class="field"><label>Token de verificación (Verify Token en Meta)</label><div style="display:flex;gap:6px"><input name="metaVerifyToken" value="${escapeHtml(verifyToken)}" required /><button type="button" class="btn btn-sm" data-action="copy-text" data-text="${escapeHtml(verifyToken)}">Copiar</button></div></div>
+      ${field(meta.idLabel, meta.idField, current[meta.idField] || '', 'text', meta.idPlaceholder, channelKey === 'whatsapp')}
+      ${field(meta.tokenLabel, 'accessToken', current.accessToken || '', 'password', 'EAAG...')}
+      ${field('Meta App Secret (opcional, valida firma HMAC-SHA256)', 'metaAppSecret', ch.metaAppSecret || '', 'password', 'Tu App Secret de Meta')}
+      <label class="toggle-row"><span><strong>Activar bot en ${escapeHtml(meta.title.split(' ')[0])}</strong><small>Responde automáticamente consultas del servicio y envía tus respuestas humanas desde la Bandeja.</small></span><span class="toggle"><input name="enabled" type="checkbox" ${current.enabled ? 'checked' : ''} /><span></span></span></label>
+      <div class="notice" style="margin-top:8px"><strong>Cómo conectarlo en Meta Developers</strong>${escapeHtml(meta.guide)}</div>
+      <div class="modal-actions"><button class="btn" type="button" data-action="close-modal">Cancelar</button><button class="btn btn-primary" type="submit">Guardar canal</button></div>
+    </form>`, {
+      submit: e => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        state.business.channels = {
+          ...(state.business.channels || {}),
+          metaVerifyToken: String(fd.get('metaVerifyToken') || '').trim(),
+          metaAppSecret: String(fd.get('metaAppSecret') || '').trim(),
+          [channelKey]: {
+            ...(state.business.channels?.[channelKey] || {}),
+            enabled: fd.has('enabled'),
+            [meta.idField]: String(fd.get(meta.idField) || '').trim(),
+            accessToken: String(fd.get('accessToken') || '').trim()
+          }
+        };
+        save(); closeModal(); render(); showToast(`Configuración de ${meta.title.split(' ')[0]} guardada.`);
+      }
+    });
+  }
+
+  function openSimulateSocialModal() {
+    openModal('Simular mensaje de red social', 'Probá cómo Nexo responde y organiza mensajes de WhatsApp, Instagram o Messenger antes de publicar tu app en Meta.', `<form id="sim-social-form">
+      <div class="field"><label for="sim-channel">Red social</label><select id="sim-channel" name="channelKey"><option value="whatsapp">WhatsApp</option><option value="instagram">Instagram DM</option><option value="messenger">Facebook Messenger</option></select></div>
+      ${field('Nombre del cliente', 'senderName', 'Sofía Cliente', 'text', 'Nombre visible en Bandeja')}
+      <div class="field"><label for="sim-message">Mensaje entrante</label><textarea id="sim-message" name="message" required placeholder="Hola! Quería consultar los precios y horarios…"></textarea></div>
+      <div class="modal-actions"><button class="btn" type="button" data-action="close-modal">Cancelar</button><button class="btn btn-primary" type="submit">Enviar simulación</button></div>
+    </form>`, {
+      submit: async e => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const btn = e.target.querySelector('[type=submit]');
+        btn.disabled = true; btn.textContent = 'Simulando…';
+        try {
+          const data = await apiRequest('/api/channels/test', {
+            method: 'POST',
+            body: JSON.stringify({
+              channelKey: String(fd.get('channelKey') || 'whatsapp'),
+              senderName: String(fd.get('senderName') || '').trim(),
+              message: String(fd.get('message') || '').trim()
+            })
+          });
+          state = data.workspace;
+          closeModal();
+          setView('inbox');
+          showToast('Mensaje simulado recibido y respondido en tu Bandeja.');
+        } catch (error) {
+          btn.disabled = false; btn.textContent = 'Enviar simulación';
+          showToast(error.message || 'No se pudo simular el mensaje.');
+        }
+      }
+    });
+  }
+
   function showWidgetCode() {
     const snippet = `<script src="${location.origin}/widget.js" data-business="${state.publicId}" defer></script>`;
     openModal('Instalá el asistente', 'Pegá este código antes de cerrar &lt;/body&gt; en tu sitio web.', `<div class="embed-preview" id="widget-snippet">${escapeHtml(snippet)}</div><div class="notice" style="margin-top:12px"><strong>Vista previa rápida</strong>También podés abrir la página de prueba real en <code>${escapeHtml(location.origin)}/demo/${escapeHtml(state.publicId)}</code>.</div><div class="modal-actions"><button class="btn" type="button" data-action="open-demo">Abrir demo ↗</button><button class="btn btn-primary" type="button" data-action="copy-widget">Copiar código</button></div>`);
@@ -738,6 +818,11 @@
     else if (action === 'close-modal') closeModal();
     else if (action === 'backdrop-close' && target.classList.contains('modal-backdrop')) closeModal();
     else if (action === 'integration-info') integrationInfo(Number(id));
+    else if (action === 'config-meta') openMetaChannelModal(id);
+    else if (action === 'simulate-social') openSimulateSocialModal();
+    else if (action === 'copy-text') {
+      navigator.clipboard?.writeText(target.dataset.text || '').then(() => showToast('Copiado al portapapeles.')).catch(() => showToast('Seleccioná y copiá el texto.'));
+    }
     else if (action === 'widget-code') showWidgetCode();
     else if (action === 'copy-widget') copyWidgetCode();
     else if (action === 'auth-toggle') { authMode = authMode === 'login' ? 'register' : 'login'; renderAuth(); }
@@ -790,21 +875,34 @@
     }
   }
 
-  function sendHumanReply(form) {
+  async function sendHumanReply(form) {
     const id = form.dataset.id;
     const input = form.elements.reply;
+    const button = form.querySelector('button[type=submit]');
     const text = input.value.trim();
     if (!text) return;
     const conv = state.conversations.find(c => c.id === id);
     if (!conv) return;
-    conv.messages.push({ from: 'human', text, time: new Date().toISOString() });
-    conv.time = new Date().toISOString();
-    conv.botPaused = true;
-    conv.needsHuman = false;
-    if (conv.status === 'Resuelta') conv.status = 'Abierta';
-    save();
-    render();
-    showToast('Respuesta enviada (bot pausado en este hilo).');
+    input.disabled = true;
+    if (button) button.disabled = true;
+    try {
+      await saveChain;
+      const data = await apiRequest(`/api/conversations/${encodeURIComponent(id)}/reply`, {
+        method: 'POST',
+        body: JSON.stringify({ text })
+      });
+      state = data.workspace;
+      render();
+      if (data.delivered === false && data.deliveryError) {
+        showToast(`Guardado en Bandeja, pero ${conv.channel} devolvió error: ${data.deliveryError}`);
+      } else {
+        showToast(`Respuesta enviada a ${conv.channel || 'el visitante'} (bot pausado).`);
+      }
+    } catch (error) {
+      input.disabled = false;
+      if (button) button.disabled = false;
+      showToast(error.message || 'No se pudo enviar la respuesta.');
+    }
   }
 
   function saveInternalNote(form) {
