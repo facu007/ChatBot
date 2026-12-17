@@ -12,6 +12,7 @@
   let onboardingStep = 1;
   let leadFromChat = false;
   let searchTerm = '';
+  let selectedSocialChannel = 'whatsapp';
   let sendingSandbox = false;
   let isSaving = false;
   const root = document.querySelector('#view');
@@ -23,6 +24,7 @@
     knowledge: 'Base de conocimiento',
     services: 'Servicios y precios',
     assistant: 'Tu asistente',
+    social: 'Redes sociales',
     integrations: 'Integraciones',
     billing: 'Plan y uso'
   };
@@ -222,6 +224,7 @@
       knowledge: renderKnowledge,
       services: renderServices,
       assistant: renderAssistant,
+      social: renderSocial,
       integrations: renderIntegrations,
       billing: renderBilling
     };
@@ -407,10 +410,10 @@
     const filteredSources = sources.filter(s => `${s.title} ${s.url}`.toLowerCase().includes(searchTerm.toLowerCase()));
     const filteredFaqs = state.faqs.filter(f => `${f.question} ${f.answer} ${f.category}`.toLowerCase().includes(searchTerm.toLowerCase()));
 
-    return `${pageHead('Base de conocimiento', 'Entrená a tu asistente con preguntas frecuentes, páginas web y documentos del negocio.', `${actionButton('🌐 Importar URL', 'import-url')}${actionButton('📄 Subir documento', 'import-doc')}${actionButton('＋ Agregar FAQ', 'new-faq', true)}`)}
+    return `${pageHead('Base de conocimiento', 'Entrená a tu asistente con preguntas frecuentes, tus redes sociales, páginas web y documentos del negocio.', `${actionButton('◎ Leer redes sociales', 'go-social')}${actionButton('🌐 Importar URL', 'import-url')}${actionButton('📄 Subir documento', 'import-doc')}${actionButton('＋ Agregar FAQ', 'new-faq', true)}`)}
       <div class="content-layout"><div>
-        <div class="section-subhead"><h2>Fuentes web y documentos (${sources.length})</h2><span>Indexadas en fragmentos para búsqueda Mini-RAG</span></div>
-        <section class="source-grid">${filteredSources.length ? filteredSources.map(s => `<article class="source-card"><div class="source-icon">${s.type === 'url' ? '🌐' : '📄'}</div><div class="source-copy"><strong>${escapeHtml(s.title)}</strong><small>${s.type === 'url' ? escapeHtml(s.url) : 'Documento / texto'} · ${(s.chunks || []).length} fragmentos · ${dateLabel(s.updatedAt)}</small></div><button class="row-action" data-action="delete-source" data-id="${escapeHtml(s.id)}" aria-label="Eliminar fuente">×</button></article>`).join('') : `<div class="panel" style="padding:16px;color:#7d8d83;font-size:11px">Todavía no importaste sitios web ni documentos. Usá <strong>Importar URL</strong> o <strong>Subir documento</strong> para ampliar el conocimiento del asistente.</div>`}</section>
+        <div class="section-subhead"><h2>Redes sociales, sitios web y documentos (${sources.length})</h2><span>Indexados en fragmentos para búsqueda Mini-RAG</span></div>
+        <section class="source-grid">${filteredSources.length ? filteredSources.map(s => `<article class="source-card"><div class="source-icon">${s.type === 'social' ? '◎' : s.type === 'url' ? '🌐' : '📄'}</div><div class="source-copy"><strong>${escapeHtml(s.title)}</strong><small>${s.type === 'social' ? 'Red social sincronizada' : s.type === 'url' ? escapeHtml(s.url) : 'Documento / texto'} · ${(s.chunks || []).length} fragmentos · ${dateLabel(s.updatedAt)}</small></div><button class="row-action" data-action="delete-source" data-id="${escapeHtml(s.id)}" aria-label="Eliminar fuente">×</button></article>`).join('') : `<div class="panel" style="padding:16px;color:#7d8d83;font-size:11px">Todavía no importaste redes sociales, sitios web ni documentos. Usá <strong>Leer redes sociales</strong>, <strong>Importar URL</strong> o <strong>Subir documento</strong>.</div>`}</section>
         <div class="section-subhead"><h2>Preguntas frecuentes (${state.faqs.length})</h2><span>Respuestas exactas prioritarias</span></div>
         <section class="faq-list">${filteredFaqs.length ? filteredFaqs.map(f => `<article class="faq-card"><div class="faq-card-top"><strong>${escapeHtml(f.question)}</strong><button class="row-action" data-action="edit-faq" data-id="${escapeHtml(f.id)}" aria-label="Editar respuesta">✎</button><button class="row-action" data-action="delete-faq" data-id="${escapeHtml(f.id)}" aria-label="Eliminar respuesta">×</button></div><p>${escapeHtml(f.answer)}</p><div class="faq-meta">${escapeHtml(f.category || 'General')} · Disponible para el asistente y el widget</div></article>`).join('') : emptyState('No hay preguntas frecuentes cargadas', 'Agregá respuestas confirmadas del negocio.')}</section>
       </div>
@@ -450,6 +453,158 @@
         <label class="toggle-row"><span><strong>Asistente habilitado</strong><small>Visible para el widget web.</small></span><span class="toggle"><input name="enabled" type="checkbox" ${b.enabled ? 'checked' : ''} /><span></span></span></label>
         <button class="btn btn-primary btn-sm" style="width:100%;margin-top:10px" type="submit">Guardar personalización</button>
       </form></section></aside></div>`;
+  }
+
+  function renderSocial() {
+    const ch = state.business.channels || {};
+    const sources = state.knowledgeSources || [];
+    const networks = [
+      {
+        key: 'whatsapp',
+        name: 'WhatsApp Business',
+        short: 'WhatsApp',
+        icon: 'W',
+        cls: 'wa',
+        idField: 'phoneNumberId',
+        idLabel: 'Número de identificación (Phone Number ID)',
+        idPlaceholder: 'Ej: 123456789012345',
+        urlPlaceholder: 'https://wa.me/54911... o tu catálogo/Linktree',
+        bioPlaceholder: 'Pegá acá tu descripción de WhatsApp Business, catálogo de servicios, precios y horarios…',
+        steps: [
+          'Entrá a developers.facebook.com → tu app de negocio → WhatsApp → Configuration.',
+          'Pegá la Dirección de conexión y el Código de verificación de abajo, y activá la casilla «messages».',
+          'Copiá tu Phone Number ID y tu Access Token en el formulario y hacé clic en «Probar conexión».'
+        ]
+      },
+      {
+        key: 'instagram',
+        name: 'Instagram DM',
+        short: 'Instagram',
+        icon: 'IG',
+        cls: 'ig',
+        idField: 'accountId',
+        idLabel: 'ID de cuenta de Instagram Profesional (opcional)',
+        idPlaceholder: 'Ej: 17841400000000000 (podés dejarlo vacío)',
+        urlPlaceholder: 'https://instagram.com/tunegocio o tu Linktree',
+        bioPlaceholder: 'Pegá acá tu biografía de Instagram, historias destacadas, promos y precios publicados…',
+        steps: [
+          'Asegurate de que tu Instagram sea cuenta Profesional (Empresa o Creador) vinculada a tu Página de Facebook.',
+          'En developers.facebook.com → Webhooks → Instagram, pegá la Dirección de conexión y el Código de verificación y suscribite a «messages».',
+          'Pegá tu Access Token de Meta abajo, probá la conexión y luego tocá «Leer perfil y publicaciones».'
+        ]
+      },
+      {
+        key: 'messenger',
+        name: 'Facebook Messenger',
+        short: 'Facebook',
+        icon: 'f',
+        cls: 'ms',
+        idField: 'pageId',
+        idLabel: 'ID de tu Página de Facebook (opcional)',
+        idPlaceholder: 'Ej: 109876543210987 (podés dejarlo vacío)',
+        urlPlaceholder: 'https://facebook.com/tunegocio o tu web',
+        bioPlaceholder: 'Pegá acá la información de tu Página de Facebook, horarios, dirección y publicaciones clave…',
+        steps: [
+          'Entrá a developers.facebook.com → tu app → Messenger → Settings → Webhooks.',
+          'Pegá la Dirección de conexión y el Código de verificación de abajo, elegí tu Página y activá «messages».',
+          'Generá el Page Access Token, pegalo abajo y hacé clic en «Probar conexión».'
+        ]
+      }
+    ];
+
+    const activeNet = networks.find(n => n.key === selectedSocialChannel) || networks[0];
+    const cfg = ch[activeNet.key] || {};
+    const syncedSource = sources.find(s => s.type === 'social' && s.platform === activeNet.key);
+    const isConnected = Boolean(cfg.enabled && cfg.accessToken && (activeNet.key !== 'whatsapp' || cfg.phoneNumberId));
+    const webhookUrl = `${location.origin}/api/webhooks/meta/${state.publicId}`;
+    const verifyToken = ch.metaVerifyToken || '';
+
+    const tabs = networks.map(n => {
+      const nCfg = ch[n.key] || {};
+      const nConnected = Boolean(nCfg.enabled && nCfg.accessToken && (n.key !== 'whatsapp' || nCfg.phoneNumberId));
+      const nSynced = sources.find(s => s.type === 'social' && s.platform === n.key);
+      return `<button type="button" class="social-tab ${n.key === activeNet.key ? 'active' : ''}" data-action="select-social" data-id="${n.key}">
+        <div class="social-tab-icon ${n.cls}">${n.icon}</div>
+        <div class="social-tab-copy">
+          <strong>${n.name}</strong>
+          <small>${nConnected ? `Conectado${nCfg.verifiedName ? ` · ${escapeHtml(nCfg.verifiedName)}` : ''}` : 'Pendiente de conectar'} · ${nSynced ? `${nSynced.chunks.length} datos leídos` : 'Sin leer info'}</small>
+        </div>
+        <span class="status-pill ${nConnected ? 'status-green' : 'status-muted'}">${nConnected ? 'Activo' : 'Configurar'}</span>
+      </button>`;
+    }).join('');
+
+    return `${pageHead('Conectar redes sociales', 'Configurá tus redes en pasos simples y dejá que la IA lea tu perfil y publicaciones para responder consultas del servicio.', actionButton('Simular mensaje de cliente', 'simulate-social'))}
+      <div class="social-selector">${tabs}</div>
+      <div class="wizard-grid">
+        <div>
+          <section class="wizard-card">
+            <div class="wizard-step-head">
+              <span class="wizard-num ${syncedSource ? 'done' : ''}">1</span>
+              <div><h2>Hacé que la IA lea ${activeNet.short}</h2><p>La IA extrae biografía, horarios, dirección y publicaciones para contestar con datos reales de tu negocio.</p></div>
+            </div>
+            ${syncedSource ? `<div class="synced-box"><strong>✓ Información de ${activeNet.short} aprendida por la IA (${syncedSource.chunks.length} fragmentos · ${dateLabel(syncedSource.updatedAt)})</strong><p>${escapeHtml((syncedSource.chunks[0] || '').slice(0, 220))}${(syncedSource.chunks[0] || '').length > 220 ? '…' : ''}</p></div>` : ''}
+            ${cfg.accessToken ? `<div style="margin-bottom:12px"><button type="button" class="btn btn-primary" data-action="sync-social-api" data-id="${activeNet.key}">↻ Leer perfil y publicaciones desde ${activeNet.short} (API oficial)</button></div>` : `<div class="notice" style="margin-bottom:12px"><strong>Lectura automática desde Meta</strong>Cuando pegues tu clave de acceso en el Paso 2, vas a poder importar automáticamente tu perfil y tus últimas 12 publicaciones con un clic. Mientras tanto, ya podés cargar un enlace (ej. Linktree/web) o pegar tu bio acá abajo.</div>`}
+            <form id="social-sync-form" data-channel="${activeNet.key}">
+              <div class="field">
+                <label for="social-profile-url">Enlace de tu perfil, Linktree o página web</label>
+                <div class="copy-row">
+                  <input id="social-profile-url" name="profileUrl" type="text" value="${escapeHtml(cfg.profileUrl || '')}" placeholder="${escapeHtml(activeNet.urlPlaceholder)}" />
+                  <button type="button" class="btn btn-sm" data-action="sync-social-url" data-id="${activeNet.key}">Leer enlace</button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="social-manual-text">O pegá acá tu biografía, precios o publicaciones de ${activeNet.short}</label>
+                <textarea id="social-manual-text" name="manualText" placeholder="${escapeHtml(activeNet.bioPlaceholder)}"></textarea>
+              </div>
+              <div class="inline-actions">
+                <button class="btn btn-primary btn-sm" type="submit">Guardar información para la IA</button>
+                ${syncedSource ? `<button type="button" class="btn btn-sm" data-action="delete-source" data-id="${escapeHtml(syncedSource.id)}">Borrar lectura</button>` : ''}
+              </div>
+            </form>
+          </section>
+
+          <section class="wizard-card">
+            <div class="wizard-step-head">
+              <span class="wizard-num ${isConnected ? 'done' : ''}">2</span>
+              <div><h2>Conectar respuestas automáticas en ${activeNet.name}</h2><p>Seguí estos 3 pasos una sola vez para que el bot conteste tus mensajes entrantes.</p></div>
+            </div>
+            <ul class="simple-checklist">${activeNet.steps.map((st, idx) => `<li><b>${idx + 1}</b><span>${escapeHtml(st)}</span></li>`).join('')}</ul>
+            <form id="social-connect-form" data-channel="${activeNet.key}">
+              <div class="field">
+                <label>Dirección de conexión (Webhook URL para pegar en Meta)</label>
+                <div class="copy-row"><input readonly value="${escapeHtml(webhookUrl)}" /><button type="button" class="btn btn-sm" data-action="copy-text" data-text="${escapeHtml(webhookUrl)}">Copiar</button></div>
+              </div>
+              <div class="field">
+                <label>Código de verificación (Verify Token para pegar en Meta)</label>
+                <div class="copy-row"><input name="metaVerifyToken" value="${escapeHtml(verifyToken)}" required /><button type="button" class="btn btn-sm" data-action="copy-text" data-text="${escapeHtml(verifyToken)}">Copiar</button></div>
+              </div>
+              ${field(activeNet.idLabel, activeNet.idField, cfg[activeNet.idField] || '', 'text', activeNet.idPlaceholder, activeNet.key === 'whatsapp')}
+              ${field(`Clave de acceso (Access Token de ${activeNet.short})`, 'accessToken', cfg.accessToken || '', 'password', 'Pegá tu token de Meta (EAAG...)')}
+              <details class="advanced-box"><summary>Opciones avanzadas de seguridad (App Secret)</summary>${field('Meta App Secret (opcional, valida firma de cada webhook)', 'metaAppSecret', ch.metaAppSecret || '', 'password', 'Tu App Secret de Meta')}</details>
+              <label class="toggle-row"><span><strong>Activar bot automático en ${activeNet.short}</strong><small>Contesta solo consultas del servicio y se pausa si respondés vos desde la Bandeja.</small></span><span class="toggle"><input name="enabled" type="checkbox" ${cfg.enabled ? 'checked' : ''} /><span></span></span></label>
+              <div class="inline-actions">
+                <button type="button" class="btn" data-action="verify-social" data-id="${activeNet.key}">✓ Probar conexión</button>
+                <button class="btn btn-primary" type="submit">Guardar configuración</button>
+              </div>
+            </form>
+          </section>
+        </div>
+
+        <aside>
+          <section class="wizard-card">
+            <div class="wizard-step-head">
+              <span class="wizard-num">3</span>
+              <div><h2>Probá tu bot en ${activeNet.short}</h2><p>Escribí como si fueras un cliente para verificar qué responde la IA con la info que leyó.</p></div>
+            </div>
+            <form id="inline-social-sim" data-channel="${activeNet.key}">
+              <div class="field"><label for="inline-sim-msg">Pregunta de prueba</label><textarea id="inline-sim-msg" name="message" required placeholder="Ej: Hola! Qué servicios ofrecen y qué horarios tienen?"></textarea></div>
+              <button class="btn btn-primary btn-sm" type="submit" style="width:100%">Simular y ver en Bandeja →</button>
+            </form>
+          </section>
+          <div class="side-note"><strong>¿Qué aprende la IA de tus redes?</strong><p>Lee tu biografía, dirección, teléfono, horarios y el texto de tus últimas 12 publicaciones (precios, promos, novedades). Si algún campo de tu negocio estaba vacío, también lo completa automáticamente.</p></div>
+          <div class="side-note"><strong>Control humano en todo momento</strong><p>Si un cliente pide hablar con una persona o vos le contestás desde la Bandeja de Nexo, el bot se pausa automáticamente en ese chat y tu respuesta sale directo a ${activeNet.short}.</p></div>
+        </aside>
+      </div>`;
   }
 
   function renderIntegrations() {
@@ -768,6 +923,11 @@
     const id = target.dataset.id;
     if (action === 'go-assistant') setView('assistant');
     else if (action === 'go-knowledge') setView('knowledge');
+    else if (action === 'go-social') setView('social');
+    else if (action === 'select-social') { selectedSocialChannel = id; render(); }
+    else if (action === 'verify-social') verifySocialChannel(id, target);
+    else if (action === 'sync-social-api') syncSocialChannel(id, 'graph', target);
+    else if (action === 'sync-social-url') syncSocialChannel(id, 'url', target);
     else if (action === 'test-ai') testAiFromPanel(target);
     else if (action === 'open-demo') window.open(`/demo/${encodeURIComponent(state.publicId)}`, '_blank', 'noopener');
     else if (action === 'open-conversation') { state.selectedConversation = id; setView('inbox'); }
@@ -818,7 +978,7 @@
     else if (action === 'close-modal') closeModal();
     else if (action === 'backdrop-close' && target.classList.contains('modal-backdrop')) closeModal();
     else if (action === 'integration-info') integrationInfo(Number(id));
-    else if (action === 'config-meta') openMetaChannelModal(id);
+    else if (action === 'config-meta') { selectedSocialChannel = id; setView('social'); }
     else if (action === 'simulate-social') openSimulateSocialModal();
     else if (action === 'copy-text') {
       navigator.clipboard?.writeText(target.dataset.text || '').then(() => showToast('Copiado al portapapeles.')).catch(() => showToast('Seleccioná y copiá el texto.'));
@@ -836,6 +996,53 @@
       const pending = state.conversations.filter(c => c.needsHuman && c.status !== 'Resuelta');
       if (pending.length) { state.selectedConversation = pending[0].id; setView('inbox'); showToast(`${pending.length} conversación(es) esperando atención humana.`); }
       else showToast('No tenés alertas pendientes de derivación.');
+    }
+  }
+
+  async function verifySocialChannel(channelKey, button) {
+    const form = root.querySelector('#social-connect-form');
+    const fd = form ? new FormData(form) : null;
+    const payload = { channelKey };
+    if (fd) {
+      if (fd.has('phoneNumberId')) payload.phoneNumberId = String(fd.get('phoneNumberId') || '').trim();
+      if (fd.has('accountId')) payload.accountId = String(fd.get('accountId') || '').trim();
+      if (fd.has('pageId')) payload.pageId = String(fd.get('pageId') || '').trim();
+      if (fd.has('accessToken')) payload.accessToken = String(fd.get('accessToken') || '').trim();
+    }
+    const prev = button?.textContent;
+    if (button) { button.disabled = true; button.textContent = 'Probando…'; }
+    try {
+      const data = await apiRequest('/api/channels/verify', { method: 'POST', body: JSON.stringify(payload) });
+      state = data.workspace;
+      render();
+      showToast(`✓ Conectado correctamente con ${data.accountName} (${data.detail}).`);
+    } catch (error) {
+      showToast(error.message || 'No se pudo verificar la conexión con Meta.');
+    } finally {
+      if (button) { button.disabled = false; button.textContent = prev || '✓ Probar conexión'; }
+    }
+  }
+
+  async function syncSocialChannel(channelKey, mode, button, extra = {}) {
+    const form = root.querySelector('#social-sync-form');
+    const profileUrl = extra.profileUrl !== undefined ? extra.profileUrl : String(form?.elements?.profileUrl?.value || '').trim();
+    const manualText = extra.manualText !== undefined ? extra.manualText : (mode === 'manual' ? String(form?.elements?.manualText?.value || '').trim() : '');
+    const prev = button?.textContent;
+    if (button) { button.disabled = true; button.textContent = 'Leyendo…'; }
+    try {
+      await saveChain;
+      const data = await apiRequest('/api/channels/sync', {
+        method: 'POST',
+        body: JSON.stringify({ channelKey, mode, profileUrl, manualText, fillBusinessFields: true })
+      });
+      state = data.workspace;
+      render();
+      const extraMsg = data.filledFields?.length ? ` · Completó: ${data.filledFields.join(', ')}` : '';
+      showToast(`✓ Información leída (${data.source.chunks.length} fragmentos para la IA${extraMsg}).`);
+    } catch (error) {
+      showToast(error.message || 'No se pudo leer la información de la red social.');
+    } finally {
+      if (button) { button.disabled = false; button.textContent = prev || 'Leer'; }
     }
   }
 
@@ -926,6 +1133,45 @@
     else if (e.target.id === 'chat-form') { e.preventDefault(); sendSandboxMessage(e.target.elements.message.value); }
     else if (e.target.id === 'reply-form') { e.preventDefault(); sendHumanReply(e.target); }
     else if (e.target.id === 'note-form') { e.preventDefault(); saveInternalNote(e.target); }
+    else if (e.target.id === 'social-sync-form') {
+      e.preventDefault();
+      const channelKey = e.target.dataset.channel;
+      const manualText = String(e.target.elements.manualText?.value || '').trim();
+      const profileUrl = String(e.target.elements.profileUrl?.value || '').trim();
+      const btn = e.target.querySelector('[type=submit]');
+      if (manualText.length >= 15) syncSocialChannel(channelKey, 'manual', btn, { manualText, profileUrl });
+      else if (profileUrl) syncSocialChannel(channelKey, 'url', btn, { profileUrl, manualText: '' });
+      else showToast('Pegá el enlace de tu perfil/Linktree o escribí la info de tu red para que la IA la aprenda.');
+    }
+    else if (e.target.id === 'social-connect-form') {
+      e.preventDefault();
+      const channelKey = e.target.dataset.channel;
+      const fd = new FormData(e.target);
+      const idKey = channelKey === 'whatsapp' ? 'phoneNumberId' : channelKey === 'instagram' ? 'accountId' : 'pageId';
+      state.business.channels = {
+        ...(state.business.channels || {}),
+        metaVerifyToken: String(fd.get('metaVerifyToken') || '').trim(),
+        metaAppSecret: String(fd.get('metaAppSecret') || '').trim(),
+        [channelKey]: {
+          ...(state.business.channels?.[channelKey] || {}),
+          enabled: fd.has('enabled'),
+          [idKey]: String(fd.get(idKey) || '').trim(),
+          accessToken: String(fd.get('accessToken') || '').trim()
+        }
+      };
+      save(); render(); showToast('Configuración de red social guardada.');
+    }
+    else if (e.target.id === 'inline-social-sim') {
+      e.preventDefault();
+      const channelKey = e.target.dataset.channel;
+      const message = String(e.target.elements.message?.value || '').trim();
+      const btn = e.target.querySelector('[type=submit]');
+      if (!message) return;
+      if (btn) { btn.disabled = true; btn.textContent = 'Respondiendo…'; }
+      apiRequest('/api/channels/test', { method: 'POST', body: JSON.stringify({ channelKey, message }) })
+        .then(data => { state = data.workspace; setView('inbox'); showToast('Respuesta generada en la Bandeja.'); })
+        .catch(err => { if (btn) { btn.disabled = false; btn.textContent = 'Simular y ver en Bandeja →'; } showToast(err.message || 'No se pudo simular.'); });
+    }
     else if (e.target.id === 'assistant-settings-form') {
       e.preventDefault();
       const fd = new FormData(e.target);

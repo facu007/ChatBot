@@ -10,7 +10,7 @@ loadEnvFile();
 const { createStorage } = require('./lib/storage');
 const { cleanString, chunkText, fetchUrlKnowledge, detectTopicAndSentiment } = require('./lib/knowledge');
 const { getAiStatus, generateReply, testAiConnection } = require('./lib/ai');
-const { safeEqual, verifyMetaSignature, parseMetaWebhookPayload, sendMetaMessage } = require('./lib/meta');
+const { safeEqual, verifyMetaSignature, parseMetaWebhookPayload, sendMetaMessage, verifyMetaChannelConnection, fetchMetaSocialKnowledge } = require('./lib/meta');
 
 const storage = createStorage({ rootDir: ROOT });
 const PORT = Number(process.env.PORT || 3000);
@@ -68,9 +68,9 @@ function newWorkspace(name, publicId) {
       channels: {
         metaVerifyToken: crypto.randomBytes(12).toString('hex'),
         metaAppSecret: '',
-        whatsapp: { enabled: false, phoneNumberId: '', accessToken: '' },
-        instagram: { enabled: false, accountId: '', accessToken: '' },
-        messenger: { enabled: false, pageId: '', accessToken: '' }
+        whatsapp: { enabled: false, phoneNumberId: '', accessToken: '', profileUrl: '', verifiedName: '', lastSyncedAt: '' },
+        instagram: { enabled: false, accountId: '', accessToken: '', profileUrl: '', verifiedName: '', lastSyncedAt: '' },
+        messenger: { enabled: false, pageId: '', accessToken: '', profileUrl: '', verifiedName: '', lastSyncedAt: '' }
       },
       enabled: true
     },
@@ -103,17 +103,26 @@ function cleanChannels(input, current) {
     whatsapp: {
       enabled: Boolean(wa.enabled),
       phoneNumberId: cleanString(wa.phoneNumberId, 80),
-      accessToken: cleanString(wa.accessToken, 500)
+      accessToken: cleanString(wa.accessToken, 500),
+      profileUrl: cleanString(wa.profileUrl, 300),
+      verifiedName: cleanString(wa.verifiedName, 120),
+      lastSyncedAt: cleanString(wa.lastSyncedAt, 40)
     },
     instagram: {
       enabled: Boolean(ig.enabled),
       accountId: cleanString(ig.accountId, 80),
-      accessToken: cleanString(ig.accessToken, 500)
+      accessToken: cleanString(ig.accessToken, 500),
+      profileUrl: cleanString(ig.profileUrl, 300),
+      verifiedName: cleanString(ig.verifiedName, 120),
+      lastSyncedAt: cleanString(ig.lastSyncedAt, 40)
     },
     messenger: {
       enabled: Boolean(ms.enabled),
       pageId: cleanString(ms.pageId, 80),
-      accessToken: cleanString(ms.accessToken, 500)
+      accessToken: cleanString(ms.accessToken, 500),
+      profileUrl: cleanString(ms.profileUrl, 300),
+      verifiedName: cleanString(ms.verifiedName, 120),
+      lastSyncedAt: cleanString(ms.lastSyncedAt, 40)
     }
   };
 }
@@ -176,7 +185,8 @@ function cleanWorkspace(input, current) {
 
   const knowledgeSources = rawSources.slice(0, 30).map((src, i) => ({
     id: cleanString(src?.id, 80) || `src-${i}`,
-    type: src?.type === 'url' ? 'url' : 'document',
+    type: ['url', 'social'].includes(src?.type) ? src.type : 'document',
+    platform: ['whatsapp', 'instagram', 'messenger'].includes(src?.platform) ? src.platform : '',
     title: cleanString(src?.title, 160),
     url: cleanString(src?.url, 600),
     chunks: (Array.isArray(src?.chunks) ? src.chunks : []).slice(0, 50).map(c => cleanString(c, 1200)).filter(Boolean),
@@ -726,6 +736,129 @@ async function handleRequest(req, res) {
       const updated = cleanWorkspace(auth.workspace, auth.workspace);
       await storage.saveBusiness(auth.user.businessId, updated);
       json(res, 200, { workspace: updated, delivered, deliveryError });
+      return;
+    }
+
+    // Verify Meta Channel Connection (WhatsApp / Instagram / Messenger)
+    if (pathname === '/api/channels/verify' && req.method === 'POST') {
+      const auth = await needAuth(req, res); if (!auth) return;
+      const body = await bodyJson(req);
+      const channelKey = ['whatsapp', 'instagram', 'messenger'].includes(body.channelKey) ? body.channelKey : '';
+      if (!channelKey) { json(res, 400, { ok: false, error: 'Canal no válido.' }); return; }
+      const saved = auth.workspace.business.channels?.[channelKey] || {};
+      const configToTest = {
+        ...saved,
+        phoneNumberId: body.phoneNumberId !== undefined ? cleanString(body.phoneNumberId, 80) : saved.phoneNumberId,
+        accountId: body.accountId !== undefined ? cleanString(body.accountId, 80) : saved.accountId,
+        pageId: body.pageId !== undefined ? cleanString(body.pageId, 80) : saved.pageId,
+        accessToken: body.accessToken !== undefined ? cleanString(body.accessToken, 500) : saved.accessToken
+      };
+      const result = await verifyMetaChannelConnection(channelKey, configToTest);
+      if (!result.ok) { json(res, 400, result); return; }
+      auth.workspace.business.channels[channelKey] = {
+        ...configToTest,
+        verifiedName: result.accountName
+      };
+      const updated = cleanWorkspace(auth.workspace, auth.workspace);
+      await storage.saveBusiness(auth.user.businessId, updated);
+      json(res, 200, { ok: true, accountName: result.accountName, detail: result.detail, workspace: updated });
+      return;
+    }
+
+    // Sync Social Network info into AI Knowledge Base (Meta Graph API / Public URL / Manual Bio+Posts)
+    if (pathname === '/api/channels/sync' && req.method === 'POST') {
+      const auth = await needAuth(req, res); if (!auth) return;
+      if (!consumeLimit(`sync:${ip}:${auth.workspace.publicId}`, 20, 10 * 60 * 1000)) {
+        json(res, 429, { error: 'Demasiadas sincronizaciones seguidas. Esperá unos minutos.' });
+        return;
+      }
+      const body = await bodyJson(req);
+      const channelKey = ['whatsapp', 'instagram', 'messenger'].includes(body.channelKey) ? body.channelKey : '';
+      if (!channelKey) { json(res, 400, { error: 'Elegí una red social válida (whatsapp, instagram o messenger).' }); return; }
+      const channelLabel = channelKey === 'whatsapp' ? 'WhatsApp Business' : channelKey === 'instagram' ? 'Instagram' : 'Facebook';
+      const saved = auth.workspace.business.channels?.[channelKey] || {};
+      const manualText = cleanString(body.manualText, 120000);
+      const profileUrl = cleanString(body.profileUrl, 300) || saved.profileUrl || '';
+      const mode = cleanString(body.mode, 20) || 'auto';
+      const fillBusinessFields = body.fillBusinessFields !== false;
+
+      let title = '';
+      let text = '';
+      let url = profileUrl;
+      let extractedBiz = {};
+      let methodUsed = '';
+
+      try {
+        if (manualText.length >= 15) {
+          title = `${channelLabel} · Información cargada`;
+          text = manualText;
+          methodUsed = 'manual';
+        } else if (mode !== 'url' && saved.accessToken) {
+          const synced = await fetchMetaSocialKnowledge(channelKey, saved);
+          if (!synced.ok) {
+            json(res, 400, { error: `Meta devolvió error al leer ${channelLabel}: ${synced.error}` });
+            return;
+          }
+          title = synced.title;
+          text = synced.text;
+          extractedBiz = synced.extractedBiz || {};
+          methodUsed = 'meta-api';
+        } else if (profileUrl) {
+          const normalizedUrl = /^https?:\/\//i.test(profileUrl) ? profileUrl : `https://${profileUrl}`;
+          const imported = await fetchUrlKnowledge(normalizedUrl);
+          title = `${channelLabel} · ${imported.title}`;
+          text = imported.chunks.join('\n\n');
+          url = imported.url;
+          methodUsed = 'public-url';
+        } else {
+          json(res, 400, { error: `Para leer ${channelLabel}, conectá tu Access Token, pegá el enlace público/Linktree o pegá el texto de tu perfil y publicaciones.` });
+          return;
+        }
+      } catch (error) {
+        json(res, 400, { error: error.message || `No se pudo leer información de ${channelLabel}.` });
+        return;
+      }
+
+      const chunks = chunkText(text);
+      if (!chunks.length) {
+        json(res, 400, { error: `No se encontró texto útil para indexar desde ${channelLabel}.` });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const source = {
+        id: `social-${channelKey}`,
+        type: 'social',
+        platform: channelKey,
+        title,
+        url,
+        chunks,
+        charCount: text.length,
+        updatedAt: nowIso
+      };
+
+      auth.workspace.knowledgeSources = (auth.workspace.knowledgeSources || []).filter(s => !(s.type === 'social' && s.platform === channelKey));
+      auth.workspace.knowledgeSources.unshift(source);
+
+      const filledFields = [];
+      if (fillBusinessFields && extractedBiz) {
+        for (const fieldName of ['about', 'address', 'phone', 'email', 'hours']) {
+          if (extractedBiz[fieldName] && !auth.workspace.business[fieldName]) {
+            auth.workspace.business[fieldName] = cleanString(extractedBiz[fieldName], 1000);
+            filledFields.push(fieldName);
+          }
+        }
+      }
+
+      auth.workspace.business.channels[channelKey] = {
+        ...saved,
+        profileUrl: url || saved.profileUrl || '',
+        lastSyncedAt: nowIso
+      };
+
+      const updated = cleanWorkspace(auth.workspace, auth.workspace);
+      await storage.saveBusiness(auth.user.businessId, updated);
+      json(res, 200, { ok: true, methodUsed, source, filledFields, workspace: updated });
       return;
     }
 
