@@ -11,6 +11,7 @@ const { createStorage } = require('./lib/storage');
 const { cleanString, chunkText, fetchUrlKnowledge, detectTopicAndSentiment } = require('./lib/knowledge');
 const { getAiStatus, generateReply, testAiConnection } = require('./lib/ai');
 const { safeEqual, verifyMetaSignature, parseMetaWebhookPayload, sendMetaMessage, verifyMetaChannelConnection, fetchMetaSocialKnowledge } = require('./lib/meta');
+const { encryptSecret, decryptSecret, maskSecret } = require('./lib/crypto');
 
 const storage = createStorage({ rootDir: ROOT });
 const PORT = Number(process.env.PORT || 3000);
@@ -91,19 +92,28 @@ function cleanStringArray(value, maxItems, maxLen) {
   return value.map(item => cleanString(item, maxLen)).filter(Boolean).slice(0, maxItems);
 }
 
+function keepOrEncryptSecret(incoming, current, maxLen) {
+  const next = cleanString(incoming, maxLen);
+  if (next) return encryptSecret(next);
+  return cleanString(current, maxLen);
+}
+
 function cleanChannels(input, current) {
   const cur = current && typeof current === 'object' ? current : {};
   const src = input && typeof input === 'object' ? input : cur;
-  const wa = src.whatsapp && typeof src.whatsapp === 'object' ? src.whatsapp : (cur.whatsapp || {});
-  const ig = src.instagram && typeof src.instagram === 'object' ? src.instagram : (cur.instagram || {});
-  const ms = src.messenger && typeof src.messenger === 'object' ? src.messenger : (cur.messenger || {});
+  const curWa = cur.whatsapp || {};
+  const curIg = cur.instagram || {};
+  const curMs = cur.messenger || {};
+  const wa = src.whatsapp && typeof src.whatsapp === 'object' ? src.whatsapp : curWa;
+  const ig = src.instagram && typeof src.instagram === 'object' ? src.instagram : curIg;
+  const ms = src.messenger && typeof src.messenger === 'object' ? src.messenger : curMs;
   return {
     metaVerifyToken: cleanString(src.metaVerifyToken, 80) || cleanString(cur.metaVerifyToken, 80) || crypto.randomBytes(12).toString('hex'),
-    metaAppSecret: cleanString(src.metaAppSecret, 160),
+    metaAppSecret: keepOrEncryptSecret(src.metaAppSecret, cur.metaAppSecret, 500),
     whatsapp: {
       enabled: Boolean(wa.enabled),
       phoneNumberId: cleanString(wa.phoneNumberId, 80),
-      accessToken: cleanString(wa.accessToken, 500),
+      accessToken: keepOrEncryptSecret(wa.accessToken, curWa.accessToken, 1200),
       profileUrl: cleanString(wa.profileUrl, 300),
       verifiedName: cleanString(wa.verifiedName, 120),
       lastSyncedAt: cleanString(wa.lastSyncedAt, 40)
@@ -111,7 +121,7 @@ function cleanChannels(input, current) {
     instagram: {
       enabled: Boolean(ig.enabled),
       accountId: cleanString(ig.accountId, 80),
-      accessToken: cleanString(ig.accessToken, 500),
+      accessToken: keepOrEncryptSecret(ig.accessToken, curIg.accessToken, 1200),
       profileUrl: cleanString(ig.profileUrl, 300),
       verifiedName: cleanString(ig.verifiedName, 120),
       lastSyncedAt: cleanString(ig.lastSyncedAt, 40)
@@ -119,10 +129,40 @@ function cleanChannels(input, current) {
     messenger: {
       enabled: Boolean(ms.enabled),
       pageId: cleanString(ms.pageId, 80),
-      accessToken: cleanString(ms.accessToken, 500),
+      accessToken: keepOrEncryptSecret(ms.accessToken, curMs.accessToken, 1200),
       profileUrl: cleanString(ms.profileUrl, 300),
       verifiedName: cleanString(ms.verifiedName, 120),
       lastSyncedAt: cleanString(ms.lastSyncedAt, 40)
+    }
+  };
+}
+
+function decryptedChannelConfig(workspace, channelKey) {
+  const ch = workspace?.business?.channels?.[channelKey] || {};
+  return { ...ch, accessToken: decryptSecret(ch.accessToken) };
+}
+
+function sanitizeWorkspaceForClient(workspace) {
+  if (!workspace || typeof workspace !== 'object') return workspace;
+  const ch = workspace.business?.channels || {};
+  const maskCh = c => ({
+    ...(c || {}),
+    accessToken: '',
+    hasAccessToken: Boolean(decryptSecret(c?.accessToken)),
+    accessTokenMasked: maskSecret(c?.accessToken)
+  });
+  return {
+    ...workspace,
+    business: {
+      ...(workspace.business || {}),
+      channels: {
+        ...ch,
+        metaAppSecret: '',
+        hasMetaAppSecret: Boolean(decryptSecret(ch.metaAppSecret)),
+        whatsapp: maskCh(ch.whatsapp),
+        instagram: maskCh(ch.instagram),
+        messenger: maskCh(ch.messenger)
+      }
     }
   };
 }
@@ -314,9 +354,18 @@ async function findAuth(req) {
   return { user, workspace: cleanWorkspace(workspace, workspace) };
 }
 
+function isHttpsRequest(req) {
+  return process.env.COOKIE_SECURE === 'true' || req.headers['x-forwarded-proto'] === 'https' || Boolean(req.socket?.encrypted);
+}
+
 function setSessionCookie(res, token, req) {
-  const secure = process.env.COOKIE_SECURE === 'true' || req.headers['x-forwarded-proto'] === 'https' || Boolean(req.socket?.encrypted);
+  const secure = isHttpsRequest(req);
   res.setHeader('Set-Cookie', `nexo_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(sessionsMaxAge / 1000)}${secure ? '; Secure' : ''}`);
+}
+
+function clearSessionCookie(res, req) {
+  const secure = isHttpsRequest(req);
+  res.setHeader('Set-Cookie', `nexo_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secure ? '; Secure' : ''}`);
 }
 
 function checkSameOrigin(req) {
@@ -437,7 +486,9 @@ function sessionInfo(auth) {
     aiConfigured: ai.configured,
     aiProvider: ai.provider,
     aiModel: ai.model,
-    storageMode: storage.mode
+    storageMode: storage.mode,
+    publicSignupEnabled: process.env.ALLOW_PUBLIC_SIGNUP !== 'false',
+    inviteRequired: Boolean(process.env.INVITE_CODE)
   };
 }
 
@@ -547,8 +598,16 @@ async function handleRequest(req, res) {
     }
 
     if (pathname === '/api/auth/register' && req.method === 'POST') {
+      if (process.env.ALLOW_PUBLIC_SIGNUP === 'false') {
+        json(res, 403, { error: 'El registro público está deshabilitado en esta instalación.' });
+        return;
+      }
       if (!consumeLimit(`auth:${ip}`, 10, 15 * 60 * 1000)) { json(res, 429, { error: 'Demasiados intentos. Esperá unos minutos y volvé a probar.' }); return; }
       const body = await bodyJson(req);
+      if (process.env.INVITE_CODE && !safeEqual(cleanString(body.inviteCode, 120), process.env.INVITE_CODE)) {
+        json(res, 403, { error: 'Código de invitación inválido.' });
+        return;
+      }
       const name = cleanString(body.name, 120);
       const businessName = cleanString(body.businessName, 120);
       const email = cleanString(body.email, 200).toLowerCase();
@@ -598,7 +657,7 @@ async function handleRequest(req, res) {
     if (pathname === '/api/auth/logout' && req.method === 'POST') {
       const token = cookies(req).nexo_session;
       if (token) await storage.deleteSession(tokenHash(token));
-      res.setHeader('Set-Cookie', 'nexo_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
+      clearSessionCookie(res, req);
       json(res, 200, { ok: true });
       return;
     }
@@ -606,7 +665,7 @@ async function handleRequest(req, res) {
     // Workspace CRUD
     if (pathname === '/api/workspace' && req.method === 'GET') {
       const auth = await needAuth(req, res); if (!auth) return;
-      json(res, 200, { workspace: auth.workspace });
+      json(res, 200, { workspace: sanitizeWorkspaceForClient(auth.workspace) });
       return;
     }
 
@@ -617,7 +676,7 @@ async function handleRequest(req, res) {
         const cleaned = cleanWorkspace(body, auth.workspace);
         const merged = mergeServerWidgetData(cleaned, auth.workspace);
         await storage.saveBusiness(auth.user.businessId, merged);
-        json(res, 200, { workspace: merged });
+        json(res, 200, { workspace: sanitizeWorkspaceForClient(merged) });
       } catch (error) {
         json(res, 400, { error: error.message });
       }
@@ -650,7 +709,7 @@ async function handleRequest(req, res) {
         else auth.workspace.knowledgeSources.unshift(source);
         const updated = cleanWorkspace(auth.workspace, auth.workspace);
         await storage.saveBusiness(auth.user.businessId, updated);
-        json(res, 201, { source, workspace: updated });
+        json(res, 201, { source, workspace: sanitizeWorkspaceForClient(updated) });
       } catch (error) {
         json(res, 400, { error: error.message || 'No se pudo importar esa página.' });
       }
@@ -680,7 +739,7 @@ async function handleRequest(req, res) {
       auth.workspace.knowledgeSources.unshift(source);
       const updated = cleanWorkspace(auth.workspace, auth.workspace);
       await storage.saveBusiness(auth.user.businessId, updated);
-      json(res, 201, { source, workspace: updated });
+      json(res, 201, { source, workspace: sanitizeWorkspaceForClient(updated) });
       return;
     }
 
@@ -690,7 +749,7 @@ async function handleRequest(req, res) {
       auth.workspace.knowledgeSources = auth.workspace.knowledgeSources.filter(s => s.id !== deleteSource[1]);
       const updated = cleanWorkspace(auth.workspace, auth.workspace);
       await storage.saveBusiness(auth.user.businessId, updated);
-      json(res, 200, { workspace: updated });
+      json(res, 200, { workspace: sanitizeWorkspaceForClient(updated) });
       return;
     }
 
@@ -715,7 +774,7 @@ async function handleRequest(req, res) {
       let delivered = true;
       let deliveryError = '';
       if (['whatsapp', 'instagram', 'messenger'].includes(conv.channelKey) && conv.externalUserId) {
-        const channelConfig = auth.workspace.business.channels?.[conv.channelKey];
+        const channelConfig = decryptedChannelConfig(auth.workspace, conv.channelKey);
         const sent = await sendMetaMessage({
           channelKey: conv.channelKey,
           channelConfig,
@@ -735,7 +794,7 @@ async function handleRequest(req, res) {
 
       const updated = cleanWorkspace(auth.workspace, auth.workspace);
       await storage.saveBusiness(auth.user.businessId, updated);
-      json(res, 200, { workspace: updated, delivered, deliveryError });
+      json(res, 200, { workspace: sanitizeWorkspaceForClient(updated), delivered, deliveryError });
       return;
     }
 
@@ -746,22 +805,28 @@ async function handleRequest(req, res) {
       const channelKey = ['whatsapp', 'instagram', 'messenger'].includes(body.channelKey) ? body.channelKey : '';
       if (!channelKey) { json(res, 400, { ok: false, error: 'Canal no válido.' }); return; }
       const saved = auth.workspace.business.channels?.[channelKey] || {};
+      const incomingToken = body.accessToken !== undefined ? cleanString(body.accessToken, 500) : '';
+      const plainToken = incomingToken || decryptSecret(saved.accessToken);
       const configToTest = {
         ...saved,
         phoneNumberId: body.phoneNumberId !== undefined ? cleanString(body.phoneNumberId, 80) : saved.phoneNumberId,
         accountId: body.accountId !== undefined ? cleanString(body.accountId, 80) : saved.accountId,
         pageId: body.pageId !== undefined ? cleanString(body.pageId, 80) : saved.pageId,
-        accessToken: body.accessToken !== undefined ? cleanString(body.accessToken, 500) : saved.accessToken
+        accessToken: plainToken
       };
       const result = await verifyMetaChannelConnection(channelKey, configToTest);
       if (!result.ok) { json(res, 400, result); return; }
       auth.workspace.business.channels[channelKey] = {
-        ...configToTest,
+        ...saved,
+        phoneNumberId: configToTest.phoneNumberId,
+        accountId: configToTest.accountId,
+        pageId: configToTest.pageId,
+        accessToken: keepOrEncryptSecret(incomingToken, saved.accessToken, 1200),
         verifiedName: result.accountName
       };
       const updated = cleanWorkspace(auth.workspace, auth.workspace);
       await storage.saveBusiness(auth.user.businessId, updated);
-      json(res, 200, { ok: true, accountName: result.accountName, detail: result.detail, workspace: updated });
+      json(res, 200, { ok: true, accountName: result.accountName, detail: result.detail, workspace: sanitizeWorkspaceForClient(updated) });
       return;
     }
 
@@ -793,8 +858,8 @@ async function handleRequest(req, res) {
           title = `${channelLabel} · Información cargada`;
           text = manualText;
           methodUsed = 'manual';
-        } else if (mode !== 'url' && saved.accessToken) {
-          const synced = await fetchMetaSocialKnowledge(channelKey, saved);
+        } else if (mode !== 'url' && decryptSecret(saved.accessToken)) {
+          const synced = await fetchMetaSocialKnowledge(channelKey, decryptedChannelConfig(auth.workspace, channelKey));
           if (!synced.ok) {
             json(res, 400, { error: `Meta devolvió error al leer ${channelLabel}: ${synced.error}` });
             return;
@@ -858,7 +923,7 @@ async function handleRequest(req, res) {
 
       const updated = cleanWorkspace(auth.workspace, auth.workspace);
       await storage.saveBusiness(auth.user.businessId, updated);
-      json(res, 200, { ok: true, methodUsed, source, filledFields, workspace: updated });
+      json(res, 200, { ok: true, methodUsed, source, filledFields, workspace: sanitizeWorkspaceForClient(updated) });
       return;
     }
 
@@ -888,7 +953,7 @@ async function handleRequest(req, res) {
       auth.workspace.selectedConversation = convId;
       const updated = cleanWorkspace(auth.workspace, auth.workspace);
       await storage.saveBusiness(auth.user.businessId, updated);
-      json(res, 200, { workspace: updated, reply });
+      json(res, 200, { workspace: sanitizeWorkspaceForClient(updated), reply });
       return;
     }
 
@@ -915,11 +980,20 @@ async function handleRequest(req, res) {
 
     // Meta Unified Webhook Receiver (WhatsApp / Instagram / Messenger)
     if (metaWebhook && req.method === 'POST') {
+      if (!consumeLimit(`webhook:${ip}:${metaWebhook[1]}`, 120, 60 * 1000)) {
+        json(res, 429, { error: 'Demasiados webhooks por minuto.' });
+        return;
+      }
       const record = await storage.getBusinessByPublicId(metaWebhook[1]);
       if (!record) { json(res, 404, { error: 'Asistente no encontrado.' }); return; }
       const workspace = cleanWorkspace(record.workspace, record.workspace);
       const { raw, json: body } = await bodyRawAndJson(req);
-      const appSecret = workspace.business.channels?.metaAppSecret || process.env.META_APP_SECRET || '';
+      const appSecret = decryptSecret(workspace.business.channels?.metaAppSecret) || process.env.META_APP_SECRET || '';
+      const isProd = Boolean(process.env.VERCEL || process.env.NODE_ENV === 'production');
+      if (isProd && !appSecret) {
+        json(res, 403, { error: 'Configurá Meta App Secret (o META_APP_SECRET) para aceptar webhooks en producción.' });
+        return;
+      }
       if (appSecret && !verifyMetaSignature(raw, req.headers['x-hub-signature-256'], appSecret)) {
         json(res, 403, { error: 'Firma Meta inválida.' });
         return;
@@ -968,7 +1042,7 @@ async function handleRequest(req, res) {
         }
 
         const effectiveConfig = {
-          ...channelConfig,
+          ...decryptedChannelConfig(workspace, ev.channelKey),
           phoneNumberId: channelConfig.phoneNumberId || ev.recipientMetaId,
           accountId: channelConfig.accountId || ev.recipientMetaId,
           pageId: channelConfig.pageId || ev.recipientMetaId
@@ -1011,7 +1085,7 @@ async function handleRequest(req, res) {
       auth.workspace.selectedConversation = 'sandbox';
       const updated = cleanWorkspace(auth.workspace, auth.workspace);
       await storage.saveBusiness(auth.user.businessId, updated);
-      json(res, 200, { answer: reply.answer, mode: reply.mode, handoff: reply.handoff, sourcesUsed: reply.sourcesUsed || [], workspace: updated });
+      json(res, 200, { answer: reply.answer, mode: reply.mode, handoff: reply.handoff, sourcesUsed: reply.sourcesUsed || [], workspace: sanitizeWorkspaceForClient(updated) });
       return;
     }
 
@@ -1118,6 +1192,7 @@ async function handleRequest(req, res) {
       const record = await storage.getBusinessByPublicId(publicHandoff[1]);
       const workspace = record && cleanWorkspace(record.workspace, record.workspace);
       if (!workspace || !workspace.business.enabled) { json(res, 404, { error: 'Este asistente no está disponible.' }); return; }
+      if (!isAllowedWidgetDomain(req, workspace)) { json(res, 403, { error: 'Dominio no autorizado para este widget.' }); return; }
       const body = await bodyJson(req);
       const visitorId = cleanString(body.visitorId, 80);
       if (!/^[a-zA-Z0-9-]{8,80}$/.test(visitorId)) { json(res, 400, { error: 'Visitante no válido.' }); return; }
@@ -1171,6 +1246,7 @@ async function handleRequest(req, res) {
       const record = await storage.getBusinessByPublicId(publicFeedback[1]);
       const workspace = record && cleanWorkspace(record.workspace, record.workspace);
       if (!workspace) { json(res, 404, { error: 'Asistente no encontrado.' }); return; }
+      if (!isAllowedWidgetDomain(req, workspace)) { json(res, 403, { error: 'Dominio no autorizado para este widget.' }); return; }
       const body = await bodyJson(req);
       const visitorId = cleanString(body.visitorId, 80);
       const rating = Number(body.rating);
@@ -1201,6 +1277,7 @@ async function handleRequest(req, res) {
       const record = await storage.getBusinessByPublicId(publicLead[1]);
       const workspace = record && cleanWorkspace(record.workspace, record.workspace);
       if (!workspace || !workspace.business.enabled) { json(res, 404, { error: 'Este asistente no está disponible.' }); return; }
+      if (!isAllowedWidgetDomain(req, workspace)) { json(res, 403, { error: 'Dominio no autorizado para este widget.' }); return; }
       const body = await bodyJson(req);
       const name = cleanString(body.name, 120);
       const phone = cleanString(body.phone, 100);

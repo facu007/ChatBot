@@ -5,6 +5,8 @@
   let apiAiProvider = 'none';
   let apiAiModel = '';
   let storageMode = 'local';
+  let publicSignupEnabled = true;
+  let inviteRequired = false;
   let authMode = 'login';
   let saveChain = Promise.resolve();
   let toastTimer;
@@ -67,6 +69,9 @@
       .then(() => apiRequest('/api/workspace', { method: 'PUT', body: payload }))
       .then(data => {
         if (!data?.workspace || !state) return;
+        if (data.workspace.business?.channels) {
+          state.business.channels = data.workspace.business.channels;
+        }
         mergeIncomingServerState(data.workspace, false);
         updateBusinessLabels();
       })
@@ -236,8 +241,8 @@
     const authRoot = document.querySelector('#auth-screen');
     document.querySelector('#app-shell').hidden = true;
     authRoot.hidden = false;
-    const registering = authMode === 'register';
-    authRoot.innerHTML = `<div class="auth-story"><div class="auth-brand"><span class="brand-mark">n</span>nexo</div><div class="auth-story-copy"><div class="eyebrow">ATENCIÓN CONECTADA</div><h1>Tu negocio, siempre cerca de tus clientes.</h1><p>Centralizá consultas, documentos, respuestas con IA y contactos en un espacio sencillo para tu equipo.</p><div class="auth-benefits"><div class="auth-benefit"><span class="auth-check">✓</span>Base de conocimiento con FAQs, URLs y documentos</div><div class="auth-benefit"><span class="auth-check">✓</span>Widget web con sugerencias, historial y CSAT</div><div class="auth-benefit"><span class="auth-check">✓</span>Derivación a humano con pausa automática del bot</div><div class="auth-benefit"><span class="auth-check">✓</span>Multi-proveedor de IA y listo para Supabase</div></div></div><div class="auth-story-foot">Nexo · Atención inteligente para tu negocio.</div></div><div class="auth-form-side"><section class="auth-card"><h2>${registering ? 'Creá tu espacio' : 'Qué bueno verte'}</h2><p>${registering ? 'Registrá tu cuenta y empezá a configurar el asistente.' : 'Iniciá sesión para entrar al espacio de tu negocio.'}</p>${error ? `<div class="auth-error">${escapeHtml(error)}</div>` : ''}<form class="auth-form" id="auth-form">${registering ? `${field('Tu nombre', 'name', '', 'text', 'Nombre y apellido', true)}${field('Nombre del negocio', 'businessName', '', 'text', 'Por ejemplo, Estudio Norte', true)}` : ''}${field('Correo electrónico', 'email', '', 'email', 'nombre@correo.com', true)}${field('Contraseña', 'password', '', 'password', registering ? '10 caracteres como mínimo' : 'Tu contraseña', true)}${registering ? '<div class="field-hint">La contraseña debe tener al menos 10 caracteres.</div>' : ''}<button class="btn btn-primary auth-submit" type="submit">${registering ? 'Crear cuenta y espacio' : 'Iniciar sesión'} <span>→</span></button></form><div class="auth-switch">${registering ? '¿Ya tenés cuenta?' : '¿Todavía no tenés cuenta?'} <button data-action="auth-toggle">${registering ? 'Iniciá sesión' : 'Crear un espacio'}</button></div><div class="auth-local-note">Cada cuenta tiene un espacio privado aislado para organizar la atención de su negocio.</div></section></div>`;
+    const registering = publicSignupEnabled && authMode === 'register';
+    authRoot.innerHTML = `<div class="auth-story"><div class="auth-brand"><span class="brand-mark">n</span>nexo</div><div class="auth-story-copy"><div class="eyebrow">ATENCIÓN CONECTADA</div><h1>Tu negocio, siempre cerca de tus clientes.</h1><p>Centralizá consultas, documentos, respuestas con IA y contactos en un espacio sencillo para tu equipo.</p><div class="auth-benefits"><div class="auth-benefit"><span class="auth-check">✓</span>Base de conocimiento con FAQs, URLs y documentos</div><div class="auth-benefit"><span class="auth-check">✓</span>Widget web con sugerencias, historial y CSAT</div><div class="auth-benefit"><span class="auth-check">✓</span>Derivación a humano con pausa automática del bot</div><div class="auth-benefit"><span class="auth-check">✓</span>WhatsApp, Instagram y Messenger con IA</div></div></div><div class="auth-story-foot">Nexo · Atención inteligente para tu negocio.</div></div><div class="auth-form-side"><section class="auth-card"><h2>${registering ? 'Creá tu espacio' : 'Qué bueno verte'}</h2><p>${registering ? 'Registrá tu cuenta y empezá a configurar el asistente.' : 'Iniciá sesión para entrar al espacio de tu negocio.'}</p>${error ? `<div class="auth-error">${escapeHtml(error)}</div>` : ''}<form class="auth-form" id="auth-form">${registering ? `${field('Tu nombre', 'name', '', 'text', 'Nombre y apellido', true)}${field('Nombre del negocio', 'businessName', '', 'text', 'Por ejemplo, Estudio Norte', true)}` : ''}${field('Correo electrónico', 'email', '', 'email', 'nombre@correo.com', true)}${field('Contraseña', 'password', '', 'password', registering ? '10 caracteres como mínimo' : 'Tu contraseña', true)}${registering && inviteRequired ? field('Código de invitación', 'inviteCode', '', 'text', 'Código privado', true) : ''}${registering ? '<div class="field-hint">La contraseña debe tener al menos 10 caracteres.</div>' : ''}<button class="btn btn-primary auth-submit" type="submit">${registering ? 'Crear cuenta y espacio' : 'Iniciar sesión'} <span>→</span></button></form>${publicSignupEnabled ? `<div class="auth-switch">${registering ? '¿Ya tenés cuenta?' : '¿Todavía no tenés cuenta?'} <button data-action="auth-toggle">${registering ? 'Iniciá sesión' : 'Crear un espacio'}</button></div>` : ''}<div class="auth-local-note">Cada cuenta tiene un espacio privado aislado para organizar la atención de su negocio.</div></section></div>`;
   }
 
   function applySessionMeta(session) {
@@ -245,6 +250,8 @@
     apiAiProvider = session.aiProvider || 'none';
     apiAiModel = session.aiModel || '';
     storageMode = session.storageMode || 'local';
+    publicSignupEnabled = session.publicSignupEnabled !== false;
+    inviteRequired = Boolean(session.inviteRequired);
   }
 
   async function enterApp(user, showSetup = false) {
@@ -287,6 +294,7 @@
     if (registering) {
       body.name = String(fd.get('name') || '').trim();
       body.businessName = String(fd.get('businessName') || '').trim();
+      if (inviteRequired) body.inviteCode = String(fd.get('inviteCode') || '').trim();
     }
     const button = form.querySelector('[type=submit]');
     button.disabled = true;
@@ -512,16 +520,17 @@
       }
     ];
 
+    const hasToken = c => Boolean(c?.hasAccessToken || c?.accessToken);
     const activeNet = networks.find(n => n.key === selectedSocialChannel) || networks[0];
     const cfg = ch[activeNet.key] || {};
     const syncedSource = sources.find(s => s.type === 'social' && s.platform === activeNet.key);
-    const isConnected = Boolean(cfg.enabled && cfg.accessToken && (activeNet.key !== 'whatsapp' || cfg.phoneNumberId));
+    const isConnected = Boolean(cfg.enabled && hasToken(cfg) && (activeNet.key !== 'whatsapp' || cfg.phoneNumberId));
     const webhookUrl = `${location.origin}/api/webhooks/meta/${state.publicId}`;
     const verifyToken = ch.metaVerifyToken || '';
 
     const tabs = networks.map(n => {
       const nCfg = ch[n.key] || {};
-      const nConnected = Boolean(nCfg.enabled && nCfg.accessToken && (n.key !== 'whatsapp' || nCfg.phoneNumberId));
+      const nConnected = Boolean(nCfg.enabled && hasToken(nCfg) && (n.key !== 'whatsapp' || nCfg.phoneNumberId));
       const nSynced = sources.find(s => s.type === 'social' && s.platform === n.key);
       return `<button type="button" class="social-tab ${n.key === activeNet.key ? 'active' : ''}" data-action="select-social" data-id="${n.key}">
         <div class="social-tab-icon ${n.cls}">${n.icon}</div>
@@ -543,7 +552,7 @@
               <div><h2>Hacé que la IA lea ${activeNet.short}</h2><p>La IA extrae biografía, horarios, dirección y publicaciones para contestar con datos reales de tu negocio.</p></div>
             </div>
             ${syncedSource ? `<div class="synced-box"><strong>✓ Información de ${activeNet.short} aprendida por la IA (${syncedSource.chunks.length} fragmentos · ${dateLabel(syncedSource.updatedAt)})</strong><p>${escapeHtml((syncedSource.chunks[0] || '').slice(0, 220))}${(syncedSource.chunks[0] || '').length > 220 ? '…' : ''}</p></div>` : ''}
-            ${cfg.accessToken ? `<div style="margin-bottom:12px"><button type="button" class="btn btn-primary" data-action="sync-social-api" data-id="${activeNet.key}">↻ Leer perfil y publicaciones desde ${activeNet.short} (API oficial)</button></div>` : `<div class="notice" style="margin-bottom:12px"><strong>Lectura automática desde Meta</strong>Cuando pegues tu clave de acceso en el Paso 2, vas a poder importar automáticamente tu perfil y tus últimas 12 publicaciones con un clic. Mientras tanto, ya podés cargar un enlace (ej. Linktree/web) o pegar tu bio acá abajo.</div>`}
+            ${hasToken(cfg) ? `<div style="margin-bottom:12px"><button type="button" class="btn btn-primary" data-action="sync-social-api" data-id="${activeNet.key}">↻ Leer perfil y publicaciones desde ${activeNet.short} (API oficial)</button></div>` : `<div class="notice" style="margin-bottom:12px"><strong>Lectura automática desde Meta</strong>Cuando pegues tu clave de acceso en el Paso 2, vas a poder importar automáticamente tu perfil y tus últimas 12 publicaciones con un clic. Mientras tanto, ya podés cargar un enlace (ej. Linktree/web) o pegar tu bio acá abajo.</div>`}
             <form id="social-sync-form" data-channel="${activeNet.key}">
               <div class="field">
                 <label for="social-profile-url">Enlace de tu perfil, Linktree o página web</label>
@@ -579,8 +588,8 @@
                 <div class="copy-row"><input name="metaVerifyToken" value="${escapeHtml(verifyToken)}" required /><button type="button" class="btn btn-sm" data-action="copy-text" data-text="${escapeHtml(verifyToken)}">Copiar</button></div>
               </div>
               ${field(activeNet.idLabel, activeNet.idField, cfg[activeNet.idField] || '', 'text', activeNet.idPlaceholder, activeNet.key === 'whatsapp')}
-              ${field(`Clave de acceso (Access Token de ${activeNet.short})`, 'accessToken', cfg.accessToken || '', 'password', 'Pegá tu token de Meta (EAAG...)')}
-              <details class="advanced-box"><summary>Opciones avanzadas de seguridad (App Secret)</summary>${field('Meta App Secret (opcional, valida firma de cada webhook)', 'metaAppSecret', ch.metaAppSecret || '', 'password', 'Tu App Secret de Meta')}</details>
+              ${field(`Clave de acceso (Access Token de ${activeNet.short})`, 'accessToken', '', 'password', hasToken(cfg) ? `Guardado (${cfg.accessTokenMasked || 'cifrado'}) — dejalo vacío para conservarlo` : 'Pegá tu token de Meta (EAAG...)')}
+              <details class="advanced-box" ${ch.hasMetaAppSecret ? '' : 'open'}><summary>Seguridad del webhook (Meta App Secret ${ch.hasMetaAppSecret ? '· ✓ Guardado' : '· obligatorio en producción'})</summary>${field('Meta App Secret (valida la firma HMAC-SHA256 de Meta)', 'metaAppSecret', '', 'password', ch.hasMetaAppSecret ? 'Guardado y cifrado — dejalo vacío para conservarlo' : 'Pegá tu App Secret desde Meta Developers → Settings → Basic')}<span class="field-hint">En producción (Vercel), Nexo rechaza webhooks sin firma válida por seguridad.</span></details>
               <label class="toggle-row"><span><strong>Activar bot automático en ${activeNet.short}</strong><small>Contesta solo consultas del servicio y se pausa si respondés vos desde la Bandeja.</small></span><span class="toggle"><input name="enabled" type="checkbox" ${cfg.enabled ? 'checked' : ''} /><span></span></span></label>
               <div class="inline-actions">
                 <button type="button" class="btn" data-action="verify-social" data-id="${activeNet.key}">✓ Probar conexión</button>
@@ -609,9 +618,10 @@
 
   function renderIntegrations() {
     const ch = state.business.channels || {};
-    const waActive = Boolean(ch.whatsapp?.enabled && ch.whatsapp?.phoneNumberId && ch.whatsapp?.accessToken);
-    const igActive = Boolean(ch.instagram?.enabled && ch.instagram?.accessToken);
-    const msActive = Boolean(ch.messenger?.enabled && ch.messenger?.accessToken);
+    const hasTok = c => Boolean(c?.hasAccessToken || c?.accessToken);
+    const waActive = Boolean(ch.whatsapp?.enabled && ch.whatsapp?.phoneNumberId && hasTok(ch.whatsapp));
+    const igActive = Boolean(ch.instagram?.enabled && hasTok(ch.instagram));
+    const msActive = Boolean(ch.messenger?.enabled && hasTok(ch.messenger));
     const integrations = [
       ['◉', 'WhatsApp Business', waActive ? 'Conectado vía Meta Cloud API. Responde mensajes y permite contestar desde tu Bandeja.' : 'Conectá tu número oficial de WhatsApp Cloud API para responder consultas del servicio 24/7.', waActive ? 'Activa' : 'Configurar', waActive, 'config-meta', 'Configurar', 'whatsapp'],
       ['◎', 'Instagram DM', igActive ? 'Conectado vía Meta Graph API. Responde mensajes directos de tu cuenta profesional.' : 'Respondé automáticamente mensajes directos de Instagram Profesional y derivá a humano.', igActive ? 'Activa' : 'Configurar', igActive, 'config-meta', 'Configurar', 'instagram'],
@@ -1148,18 +1158,22 @@
       const channelKey = e.target.dataset.channel;
       const fd = new FormData(e.target);
       const idKey = channelKey === 'whatsapp' ? 'phoneNumberId' : channelKey === 'instagram' ? 'accountId' : 'pageId';
+      const newToken = String(fd.get('accessToken') || '').trim();
+      const newSecret = String(fd.get('metaAppSecret') || '').trim();
+      const prevCh = state.business.channels || {};
+      const prevNet = prevCh[channelKey] || {};
       state.business.channels = {
-        ...(state.business.channels || {}),
+        ...prevCh,
         metaVerifyToken: String(fd.get('metaVerifyToken') || '').trim(),
-        metaAppSecret: String(fd.get('metaAppSecret') || '').trim(),
+        metaAppSecret: newSecret,
         [channelKey]: {
-          ...(state.business.channels?.[channelKey] || {}),
+          ...prevNet,
           enabled: fd.has('enabled'),
           [idKey]: String(fd.get(idKey) || '').trim(),
-          accessToken: String(fd.get('accessToken') || '').trim()
+          accessToken: newToken
         }
       };
-      save(); render(); showToast('Configuración de red social guardada.');
+      save().then(() => { render(); showToast('Configuración de red social guardada y cifrada.'); });
     }
     else if (e.target.id === 'inline-social-sim') {
       e.preventDefault();
