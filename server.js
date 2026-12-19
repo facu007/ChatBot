@@ -8,8 +8,8 @@ const ROOT = __dirname;
 loadEnvFile();
 
 const { createStorage } = require('./lib/storage');
-const { cleanString, chunkText, fetchUrlKnowledge, detectTopicAndSentiment } = require('./lib/knowledge');
-const { getAiStatus, generateReply, testAiConnection } = require('./lib/ai');
+const { cleanString, chunkText, fetchUrlKnowledge, detectTopicAndSentiment, normalizeSocialInput } = require('./lib/knowledge');
+const { getAiStatus, generateReply, testAiConnection, extractBusinessProfileFromText } = require('./lib/ai');
 const { safeEqual, verifyMetaSignature, parseMetaWebhookPayload, sendMetaMessage, verifyMetaChannelConnection, fetchMetaSocialKnowledge } = require('./lib/meta');
 const { encryptSecret, decryptSecret, maskSecret } = require('./lib/crypto');
 
@@ -795,6 +795,189 @@ async function handleRequest(req, res) {
       const updated = cleanWorkspace(auth.workspace, auth.workspace);
       await storage.saveBusiness(auth.user.businessId, updated);
       json(res, 200, { workspace: sanitizeWorkspaceForClient(updated), delivered, deliveryError });
+      return;
+    }
+
+    // Research a social link (or pasted bio/text) and auto-fill business profile, services, FAQs & KB
+    if (pathname === '/api/channels/research' && req.method === 'POST') {
+      const auth = await needAuth(req, res); if (!auth) return;
+      if (!consumeLimit(`research:${ip}:${auth.workspace.publicId}`, 15, 10 * 60 * 1000)) {
+        json(res, 429, { error: 'Demasiadas investigaciones seguidas. Esperá unos minutos.' });
+        return;
+      }
+      const body = await bodyJson(req);
+      const rawUrl = cleanString(body.url, 400);
+      const manualText = cleanString(body.manualText, 120000);
+      const reqChannel = ['whatsapp', 'instagram', 'messenger'].includes(body.channelKey) ? body.channelKey : '';
+      const overwriteExisting = Boolean(body.overwriteExisting);
+      const { url, detectedChannel, extractedPhone } = normalizeSocialInput(rawUrl, reqChannel);
+
+      if (!url && manualText.length < 15) {
+        json(res, 400, { error: 'Ingresá un enlace de red social/web (o @usuario) o pegá información de tu negocio.' });
+        return;
+      }
+
+      const channelKey = ['whatsapp', 'instagram', 'messenger'].includes(detectedChannel) ? detectedChannel : reqChannel;
+      const channelLabel = channelKey === 'whatsapp' ? 'WhatsApp Business' : channelKey === 'instagram' ? 'Instagram' : channelKey === 'messenger' ? 'Facebook' : 'Sitio web';
+      const collectedParts = [];
+      let sourceTitle = `${channelLabel} · Perfil investigado`;
+      let finalUrl = url;
+      let metaExtractedBiz = {};
+
+      if (manualText.length >= 15) {
+        collectedParts.push(manualText);
+      }
+
+      // 1. If business already has a Meta token for this channel, pull official profile + posts
+      if (channelKey && decryptSecret(auth.workspace.business.channels?.[channelKey]?.accessToken)) {
+        const metaSync = await fetchMetaSocialKnowledge(channelKey, decryptedChannelConfig(auth.workspace, channelKey));
+        if (metaSync.ok && metaSync.text) {
+          sourceTitle = metaSync.title || sourceTitle;
+          collectedParts.push(metaSync.text);
+          metaExtractedBiz = metaSync.extractedBiz || {};
+        }
+      }
+
+      // 2. Fetch the public URL (OpenGraph, JSON-LD, readable text + 1 linked bio website if found)
+      let urlError = '';
+      if (url && !/^https?:\/\/wa\.me\//i.test(url)) {
+        try {
+          const page = await fetchUrlKnowledge(url);
+          sourceTitle = page.title ? `${channelLabel} · ${page.title}` : sourceTitle;
+          finalUrl = page.url || url;
+          if (page.rawText) collectedParts.push(page.rawText);
+          if (Array.isArray(page.discoveredLinks) && page.discoveredLinks[0]) {
+            try {
+              const linked = await fetchUrlKnowledge(page.discoveredLinks[0]);
+              if (linked.rawText) collectedParts.push(`Sitio vinculado (${linked.url}):\n${linked.rawText.slice(0, 6000)}`);
+            } catch {}
+          }
+        } catch (err) {
+          urlError = err.message || 'No se pudo leer la página pública.';
+        }
+      }
+
+      const combinedText = collectedParts.join('\n\n').trim();
+      if (!combinedText && !extractedPhone) {
+        json(res, 400, {
+          error: urlError || 'No pudimos leer contenido público de ese enlace. Probá pegar tu Linktree/sitio web, conectar tu token de Meta, o pegar tu biografía acá abajo para autocompletar igual.'
+        });
+        return;
+      }
+
+      // 3. Extract structured profile, services and FAQs with AI + regex fallback
+      const extracted = await extractBusinessProfileFromText(
+        combinedText,
+        finalUrl,
+        auth.workspace.business,
+        { phone: extractedPhone || metaExtractedBiz.phone || '' }
+      );
+
+      const fieldLabels = {
+        name: 'Nombre',
+        industry: 'Rubro',
+        about: 'Descripción',
+        address: 'Dirección',
+        hours: 'Horarios',
+        phone: 'Teléfono',
+        email: 'Correo',
+        payments: 'Medios de pago',
+        greeting: 'Saludo inicial'
+      };
+      const filledFields = [];
+      const mergedBiz = { ...metaExtractedBiz, ...(extracted.business || {}) };
+      if (extractedPhone && !mergedBiz.phone) mergedBiz.phone = extractedPhone;
+
+      for (const key of ['industry', 'about', 'address', 'hours', 'phone', 'email', 'payments', 'greeting']) {
+        const val = cleanString(mergedBiz[key], key === 'about' ? 2000 : 500);
+        if (!val) continue;
+        if (overwriteExisting || !auth.workspace.business[key]) {
+          auth.workspace.business[key] = val;
+          filledFields.push(fieldLabels[key]);
+        }
+      }
+      if (overwriteExisting && cleanString(mergedBiz.name, 120)) {
+        auth.workspace.business.name = cleanString(mergedBiz.name, 120);
+        filledFields.unshift(fieldLabels.name);
+      }
+
+      // 4. Add newly discovered services (without duplicates)
+      const existingServiceNames = new Set((auth.workspace.services || []).map(s => s.name.toLowerCase()));
+      let addedServices = 0;
+      for (const s of (extracted.services || [])) {
+        if (!s.name || existingServiceNames.has(s.name.toLowerCase())) continue;
+        auth.workspace.services.unshift({
+          id: `s-${crypto.randomUUID().slice(0, 8)}`,
+          name: s.name,
+          description: s.description || 'Servicio detectado desde tu red social.',
+          price: Number(s.price || 0),
+          duration: Number(s.duration || 0),
+          active: true
+        });
+        existingServiceNames.add(s.name.toLowerCase());
+        addedServices += 1;
+      }
+
+      // 5. Add newly discovered FAQs (without duplicates)
+      const existingFaqQs = new Set((auth.workspace.faqs || []).map(f => f.question.toLowerCase()));
+      let addedFaqs = 0;
+      for (const f of (extracted.faqs || [])) {
+        if (!f.question || !f.answer || existingFaqQs.has(f.question.toLowerCase())) continue;
+        auth.workspace.faqs.unshift({
+          id: `f-${crypto.randomUUID().slice(0, 8)}`,
+          question: f.question,
+          answer: f.answer,
+          category: f.category || channelLabel
+        });
+        existingFaqQs.add(f.question.toLowerCase());
+        addedFaqs += 1;
+      }
+
+      // 6. Save extracted content into Knowledge Base so the AI answers detailed questions too
+      let chunksIndexed = 0;
+      const nowIso = new Date().toISOString();
+      if (combinedText) {
+        const chunks = chunkText(combinedText);
+        chunksIndexed = chunks.length;
+        if (chunks.length) {
+          const isSocial = ['whatsapp', 'instagram', 'messenger'].includes(channelKey);
+          const source = {
+            id: isSocial ? `social-${channelKey}` : `src-${crypto.randomUUID().slice(0, 8)}`,
+            type: isSocial ? 'social' : 'url',
+            platform: isSocial ? channelKey : '',
+            title: cleanString(sourceTitle, 160),
+            url: finalUrl,
+            chunks,
+            charCount: combinedText.length,
+            updatedAt: nowIso
+          };
+          if (isSocial) {
+            auth.workspace.knowledgeSources = (auth.workspace.knowledgeSources || []).filter(s => !(s.type === 'social' && s.platform === channelKey));
+          } else if (finalUrl) {
+            auth.workspace.knowledgeSources = (auth.workspace.knowledgeSources || []).filter(s => s.url !== finalUrl);
+          }
+          auth.workspace.knowledgeSources.unshift(source);
+        }
+      }
+
+      if (['whatsapp', 'instagram', 'messenger'].includes(channelKey)) {
+        const prevCh = auth.workspace.business.channels?.[channelKey] || {};
+        auth.workspace.business.channels[channelKey] = {
+          ...prevCh,
+          profileUrl: finalUrl || prevCh.profileUrl || '',
+          lastSyncedAt: nowIso
+        };
+      }
+
+      const updated = cleanWorkspace(auth.workspace, auth.workspace);
+      await storage.saveBusiness(auth.user.businessId, updated);
+      json(res, 200, {
+        ok: true,
+        usedAi: extracted.usedAi,
+        detectedChannel: channelKey || 'web',
+        summary: { filledFields, addedServices, addedFaqs, chunksIndexed, sourceTitle },
+        workspace: sanitizeWorkspaceForClient(updated)
+      });
       return;
     }
 

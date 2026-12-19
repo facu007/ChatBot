@@ -15,6 +15,7 @@
   let leadFromChat = false;
   let searchTerm = '';
   let selectedSocialChannel = 'whatsapp';
+  let lastResearchSummary = null;
   let sendingSandbox = false;
   let isSaving = false;
   const root = document.querySelector('#view');
@@ -549,24 +550,25 @@
           <section class="wizard-card">
             <div class="wizard-step-head">
               <span class="wizard-num ${syncedSource ? 'done' : ''}">1</span>
-              <div><h2>Hacé que la IA lea ${activeNet.short}</h2><p>La IA extrae biografía, horarios, dirección y publicaciones para contestar con datos reales de tu negocio.</p></div>
+              <div><h2>Investigar ${activeNet.short} y autocompletar negocio</h2><p>Pegá el link de tu red (o tu Linktree/web) para que la IA investigue y complete tus datos, servicios y FAQs automáticamente.</p></div>
             </div>
-            ${syncedSource ? `<div class="synced-box"><strong>✓ Información de ${activeNet.short} aprendida por la IA (${syncedSource.chunks.length} fragmentos · ${dateLabel(syncedSource.updatedAt)})</strong><p>${escapeHtml((syncedSource.chunks[0] || '').slice(0, 220))}${(syncedSource.chunks[0] || '').length > 220 ? '…' : ''}</p></div>` : ''}
-            ${hasToken(cfg) ? `<div style="margin-bottom:12px"><button type="button" class="btn btn-primary" data-action="sync-social-api" data-id="${activeNet.key}">↻ Leer perfil y publicaciones desde ${activeNet.short} (API oficial)</button></div>` : `<div class="notice" style="margin-bottom:12px"><strong>Lectura automática desde Meta</strong>Cuando pegues tu clave de acceso en el Paso 2, vas a poder importar automáticamente tu perfil y tus últimas 12 publicaciones con un clic. Mientras tanto, ya podés cargar un enlace (ej. Linktree/web) o pegar tu bio acá abajo.</div>`}
+            ${lastResearchSummary ? `<div class="synced-box"><strong>✨ Investigación completada (${escapeHtml(lastResearchSummary.sourceTitle || activeNet.short)})</strong><p>${lastResearchSummary.filledFields.length ? `Campos completados: <strong>${escapeHtml(lastResearchSummary.filledFields.join(', '))}</strong>` : 'Los datos del negocio ya estaban completos'}${lastResearchSummary.addedServices ? ` · +${lastResearchSummary.addedServices} servicios` : ''}${lastResearchSummary.addedFaqs ? ` · +${lastResearchSummary.addedFaqs} FAQs` : ''}${lastResearchSummary.chunksIndexed ? ` · ${lastResearchSummary.chunksIndexed} fragmentos para la IA` : ''}.</p></div>` : (syncedSource ? `<div class="synced-box"><strong>✓ Información de ${activeNet.short} aprendida por la IA (${syncedSource.chunks.length} fragmentos · ${dateLabel(syncedSource.updatedAt)})</strong><p>${escapeHtml((syncedSource.chunks[0] || '').slice(0, 220))}${(syncedSource.chunks[0] || '').length > 220 ? '…' : ''}</p></div>` : '')}
+            ${hasToken(cfg) ? `<div style="margin-bottom:12px"><button type="button" class="btn btn-primary" data-action="research-social-api" data-id="${activeNet.key}">✨ Investigar desde ${activeNet.short} conectado y autocompletar</button></div>` : `<div class="notice" style="margin-bottom:12px"><strong>Autocompletado inteligente</strong>Pegá tu enlace abajo (ej. <code>instagram.com/tunegocio</code>, <code>linktr.ee/tunegocio</code>, <code>wa.me/...</code> o tu web) y tocá <strong>✨ Investigar y completar</strong>. Si Instagram/Facebook bloquea el acceso público, también funciona pegando tu biografía o conectando tu token en el Paso 2.</div>`}
             <form id="social-sync-form" data-channel="${activeNet.key}">
               <div class="field">
-                <label for="social-profile-url">Enlace de tu perfil, Linktree o página web</label>
+                <label for="social-profile-url">Link de tu red social, @usuario, Linktree o web</label>
                 <div class="copy-row">
                   <input id="social-profile-url" name="profileUrl" type="text" value="${escapeHtml(cfg.profileUrl || '')}" placeholder="${escapeHtml(activeNet.urlPlaceholder)}" />
-                  <button type="button" class="btn btn-sm" data-action="sync-social-url" data-id="${activeNet.key}">Leer enlace</button>
+                  <button type="button" class="btn btn-primary btn-sm" data-action="research-social-url" data-id="${activeNet.key}">✨ Investigar y completar</button>
                 </div>
               </div>
               <div class="field">
-                <label for="social-manual-text">O pegá acá tu biografía, precios o publicaciones de ${activeNet.short}</label>
+                <label for="social-manual-text">O pegá acá tu biografía, catálogo o publicaciones de ${activeNet.short}</label>
                 <textarea id="social-manual-text" name="manualText" placeholder="${escapeHtml(activeNet.bioPlaceholder)}"></textarea>
               </div>
               <div class="inline-actions">
-                <button class="btn btn-primary btn-sm" type="submit">Guardar información para la IA</button>
+                <button class="btn btn-sm" type="submit">✨ Analizar texto y autocompletar</button>
+                <button type="button" class="btn btn-sm" data-action="business-settings">Ver datos completados</button>
                 ${syncedSource ? `<button type="button" class="btn btn-sm" data-action="delete-source" data-id="${escapeHtml(syncedSource.id)}">Borrar lectura</button>` : ''}
               </div>
             </form>
@@ -660,7 +662,7 @@
 
   function openBusinessSettings() {
     const b = state.business;
-    openModal('Datos del negocio', 'Esta información se guarda en el servidor y la usa tu asistente.', `<form id="business-form"><div class="field-grid">${field('Nombre del negocio', 'name', b.name, 'text', '', true)}${field('Rubro', 'industry', b.industry)}${field('Nombre del asistente', 'assistantName', b.assistantName, 'text', '', true)}${field('Teléfono o WhatsApp', 'phone', b.phone, 'tel')}</div><div class="field"><label for="field-about">Descripción</label><textarea id="field-about" name="about">${escapeHtml(b.about)}</textarea></div><div class="field-grid">${field('Dirección', 'address', b.address)}${field('Horario', 'hours', b.hours)}</div><div class="field"><label for="field-payments">Medios de pago</label><textarea id="field-payments" name="payments">${escapeHtml(b.payments)}</textarea></div><div class="modal-actions"><button class="btn" type="button" data-action="close-modal">Cancelar</button><button class="btn btn-primary" type="submit">Guardar cambios</button></div></form>`, {
+    openModal('Datos del negocio', 'Pegá el link de tu red social o web para autocompletar, o editá los campos manualmente.', `<div class="notice" style="margin-bottom:12px;background:#f3faf5;border-color:#cfe8d7;color:#1f5e43"><strong>✨ Autocompletar desde tu red social o web</strong><div class="copy-row" style="margin-top:7px"><input id="modal-research-url" type="text" placeholder="Ej: https://instagram.com/tunegocio, linktr.ee/..., wa.me/..." /><button type="button" class="btn btn-primary btn-sm" data-action="modal-research">Investigar</button></div></div><form id="business-form"><div class="field-grid">${field('Nombre del negocio', 'name', b.name, 'text', '', true)}${field('Rubro', 'industry', b.industry)}${field('Nombre del asistente', 'assistantName', b.assistantName, 'text', '', true)}${field('Teléfono o WhatsApp', 'phone', b.phone, 'tel')}</div><div class="field"><label for="field-about">Descripción</label><textarea id="field-about" name="about">${escapeHtml(b.about)}</textarea></div><div class="field-grid">${field('Dirección', 'address', b.address)}${field('Horario', 'hours', b.hours)}</div><div class="field"><label for="field-payments">Medios de pago</label><textarea id="field-payments" name="payments">${escapeHtml(b.payments)}</textarea></div><div class="modal-actions"><button class="btn" type="button" data-action="close-modal">Cancelar</button><button class="btn btn-primary" type="submit">Guardar cambios</button></div></form>`, {
       submit: e => {
         e.preventDefault();
         const fd = new FormData(e.target);
@@ -779,7 +781,7 @@
     const b = state.business;
     const steps = `<div class="onboarding-steps"><span class="step-dot done">1</span><span class="step-line"></span><span class="step-dot ${onboardingStep === 2 ? 'done' : ''}">2</span><span class="step-line"></span><span class="step-dot ${state.onboardingComplete ? 'done' : ''}">✓</span></div>`;
     if (onboardingStep === 1) {
-      openModal('Empecemos por tu negocio', 'Unos pocos datos preparan una mejor atención del asistente.', `${steps}<form id="onboarding-form">${field('Nombre del negocio', 'name', b.name, 'text', '', true)}${field('Rubro', 'industry', b.industry)}<div class="field"><label for="field-about">¿A qué se dedica?</label><textarea id="field-about" name="about">${escapeHtml(b.about)}</textarea></div><div class="modal-actions"><button class="btn" type="button" data-action="close-modal">Ahora no</button><button class="btn btn-primary" type="submit">Siguiente →</button></div></form>`, {
+      openModal('Empecemos por tu negocio', 'Pegá el link de tu red social para autocompletar o cargá tus datos.', `${steps}<div class="notice" style="margin-bottom:12px;background:#f3faf5;border-color:#cfe8d7;color:#1f5e43"><strong>✨ Completá todo en 1 clic desde tu red social o web</strong><div class="copy-row" style="margin-top:7px"><input id="modal-research-url" type="text" placeholder="Ej: instagram.com/tunegocio, linktr.ee/..., tunegocio.com" /><button type="button" class="btn btn-primary btn-sm" data-action="onboarding-research">Investigar</button></div></div><form id="onboarding-form">${field('Nombre del negocio', 'name', b.name, 'text', '', true)}${field('Rubro', 'industry', b.industry)}<div class="field"><label for="field-about">¿A qué se dedica?</label><textarea id="field-about" name="about">${escapeHtml(b.about)}</textarea></div><div class="modal-actions"><button class="btn" type="button" data-action="close-modal">Ahora no</button><button class="btn btn-primary" type="submit">Siguiente →</button></div></form>`, {
         submit: e => {
           e.preventDefault();
           const fd = new FormData(e.target);
@@ -934,10 +936,14 @@
     if (action === 'go-assistant') setView('assistant');
     else if (action === 'go-knowledge') setView('knowledge');
     else if (action === 'go-social') setView('social');
-    else if (action === 'select-social') { selectedSocialChannel = id; render(); }
+    else if (action === 'select-social') { selectedSocialChannel = id; lastResearchSummary = null; render(); }
     else if (action === 'verify-social') verifySocialChannel(id, target);
-    else if (action === 'sync-social-api') syncSocialChannel(id, 'graph', target);
-    else if (action === 'sync-social-url') syncSocialChannel(id, 'url', target);
+    else if (action === 'research-social-api') researchSocialLink({ channelKey: id, button: target });
+    else if (action === 'research-social-url') researchSocialLink({ channelKey: id, button: target });
+    else if (action === 'modal-research') researchFromModal(target, 'business');
+    else if (action === 'onboarding-research') researchFromModal(target, 'onboarding');
+    else if (action === 'sync-social-api') researchSocialLink({ channelKey: id, button: target });
+    else if (action === 'sync-social-url') researchSocialLink({ channelKey: id, button: target });
     else if (action === 'test-ai') testAiFromPanel(target);
     else if (action === 'open-demo') window.open(`/demo/${encodeURIComponent(state.publicId)}`, '_blank', 'noopener');
     else if (action === 'open-conversation') { state.selectedConversation = id; setView('inbox'); }
@@ -1031,6 +1037,53 @@
     } finally {
       if (button) { button.disabled = false; button.textContent = prev || '✓ Probar conexión'; }
     }
+  }
+
+  function formatResearchToast(summary) {
+    const parts = [];
+    if (summary?.filledFields?.length) parts.push(`Completados: ${summary.filledFields.join(', ')}`);
+    if (summary?.addedServices) parts.push(`+${summary.addedServices} servicio(s)`);
+    if (summary?.addedFaqs) parts.push(`+${summary.addedFaqs} FAQ(s)`);
+    if (!parts.length && summary?.chunksIndexed) parts.push(`${summary.chunksIndexed} fragmentos guardados para la IA`);
+    return parts.length ? `✨ ${parts.join(' · ')}` : '✨ Enlace investigado y guardado.';
+  }
+
+  async function researchSocialLink({ channelKey = '', url, manualText = '', button = null, onDone = null } = {}) {
+    const form = root.querySelector('#social-sync-form');
+    const targetUrl = url !== undefined ? url : String(form?.elements?.profileUrl?.value || '').trim();
+    const prev = button?.textContent;
+    if (button) { button.disabled = true; button.textContent = 'Investigando…'; }
+    try {
+      await saveChain;
+      const data = await apiRequest('/api/channels/research', {
+        method: 'POST',
+        body: JSON.stringify({ channelKey, url: targetUrl, manualText, overwriteExisting: false })
+      });
+      state = data.workspace;
+      lastResearchSummary = data.summary || null;
+      if (onDone) onDone(data);
+      else render();
+      showToast(formatResearchToast(data.summary));
+    } catch (error) {
+      showToast(error.message || 'No se pudo investigar ese enlace.');
+    } finally {
+      if (button) { button.disabled = false; button.textContent = prev || '✨ Investigar'; }
+    }
+  }
+
+  async function researchFromModal(button, modalType) {
+    const input = modalRoot.querySelector('#modal-research-url');
+    const url = String(input?.value || '').trim();
+    if (!url) { showToast('Pegá el enlace de tu red social o web.'); input?.focus(); return; }
+    await researchSocialLink({
+      url,
+      button,
+      onDone: () => {
+        render();
+        if (modalType === 'business') openBusinessSettings();
+        else renderOnboardingStep();
+      }
+    });
   }
 
   async function syncSocialChannel(channelKey, mode, button, extra = {}) {
@@ -1149,9 +1202,11 @@
       const manualText = String(e.target.elements.manualText?.value || '').trim();
       const profileUrl = String(e.target.elements.profileUrl?.value || '').trim();
       const btn = e.target.querySelector('[type=submit]');
-      if (manualText.length >= 15) syncSocialChannel(channelKey, 'manual', btn, { manualText, profileUrl });
-      else if (profileUrl) syncSocialChannel(channelKey, 'url', btn, { profileUrl, manualText: '' });
-      else showToast('Pegá el enlace de tu perfil/Linktree o escribí la info de tu red para que la IA la aprenda.');
+      if (manualText.length >= 15 || profileUrl) {
+        researchSocialLink({ channelKey, url: profileUrl, manualText, button: btn });
+      } else {
+        showToast('Pegá el enlace de tu red social/Linktree o escribí la info de tu negocio para autocompletar.');
+      }
     }
     else if (e.target.id === 'social-connect-form') {
       e.preventDefault();
