@@ -457,6 +457,7 @@
         <div class="field"><label for="assistant-handoff">Mensaje al derivar a humano</label><textarea id="assistant-handoff" name="handoffMessage">${escapeHtml(b.handoffMessage || '')}</textarea></div>
         <div class="field"><label for="assistant-offtopic">Respuesta ante preguntas fuera del servicio</label><textarea id="assistant-offtopic" name="offTopicMessage" placeholder="Solo puedo responder consultas sobre nuestros servicios.">${escapeHtml(b.offTopicMessage || '')}</textarea></div>
         <label class="toggle-row"><span><strong>Solo responder sobre el servicio</strong><small>Rechaza preguntas ajenas al negocio y sus servicios.</small></span><span class="toggle"><input name="strictServiceOnly" type="checkbox" ${b.strictServiceOnly !== false ? 'checked' : ''} /><span></span></span></label>
+        <label class="toggle-row"><span><strong>Leer página web del injerto (widget)</strong><small>Al incrustar el widget en tu web, la IA lee la página que ve el cliente.</small></span><span class="toggle"><input name="readHostPage" type="checkbox" ${b.readHostPage !== false ? 'checked' : ''} /><span></span></span></label>
         <div class="field"><label for="assistant-domains">Dominios permitidos (opcional, uno por línea)</label><textarea id="assistant-domains" name="allowedDomains" placeholder="mitienda.com&#10;www.mitienda.com">${escapeHtml((b.allowedDomains || []).join('\n'))}</textarea><span class="field-hint">Dejalo vacío para permitir incrustar el widget en cualquier sitio.</span></div>
         <div class="field"><label for="assistant-color">Color principal</label><input id="assistant-color" name="color" type="color" value="${safeColor(b.color)}" style="height:36px;padding:4px" /></div>
         <label class="toggle-row"><span><strong>Asistente habilitado</strong><small>Visible para el widget web.</small></span><span class="toggle"><input name="enabled" type="checkbox" ${b.enabled ? 'checked' : ''} /><span></span></span></label>
@@ -518,52 +519,111 @@
           'Pegá la Dirección de conexión y el Código de verificación de abajo, elegí tu Página y activá «messages».',
           'Generá el Page Access Token, pegalo abajo y hacé clic en «Probar conexión».'
         ]
+      },
+      {
+        key: 'website',
+        name: 'Página web (Injerto)',
+        short: 'Sitio web',
+        icon: '🌐',
+        cls: 'web',
+        urlPlaceholder: 'https://tunegocio.com (lee inicio + subpáginas como /servicios, /precios, /contacto)',
+        bioPlaceholder: 'O pegá acá texto de tu web si tu página requiere inicio de sesión…',
+        steps: []
       }
     ];
 
     const hasToken = c => Boolean(c?.hasAccessToken || c?.accessToken);
     const activeNet = networks.find(n => n.key === selectedSocialChannel) || networks[0];
-    const cfg = ch[activeNet.key] || {};
-    const syncedSource = sources.find(s => s.type === 'social' && s.platform === activeNet.key);
-    const isConnected = Boolean(cfg.enabled && hasToken(cfg) && (activeNet.key !== 'whatsapp' || cfg.phoneNumberId));
+    const isWebsite = activeNet.key === 'website';
+    const cfg = isWebsite ? { profileUrl: state.business.websiteUrl || '' } : (ch[activeNet.key] || {});
+    const syncedSource = isWebsite
+      ? sources.find(s => s.type === 'url')
+      : sources.find(s => s.type === 'social' && s.platform === activeNet.key);
+    const isConnected = isWebsite
+      ? Boolean(state.business.enabled)
+      : Boolean(cfg.enabled && hasToken(cfg) && (activeNet.key !== 'whatsapp' || cfg.phoneNumberId));
     const webhookUrl = `${location.origin}/api/webhooks/meta/${state.publicId}`;
     const verifyToken = ch.metaVerifyToken || '';
+    const widgetSnippet = `<script src="${location.origin}/widget.js" data-business="${state.publicId}" defer></script>`;
 
     const tabs = networks.map(n => {
+      const nWeb = n.key === 'website';
       const nCfg = ch[n.key] || {};
-      const nConnected = Boolean(nCfg.enabled && hasToken(nCfg) && (n.key !== 'whatsapp' || nCfg.phoneNumberId));
-      const nSynced = sources.find(s => s.type === 'social' && s.platform === n.key);
+      const nConnected = nWeb ? Boolean(state.business.enabled) : Boolean(nCfg.enabled && hasToken(nCfg) && (n.key !== 'whatsapp' || nCfg.phoneNumberId));
+      const nSynced = nWeb ? sources.find(s => s.type === 'url') : sources.find(s => s.type === 'social' && s.platform === n.key);
       return `<button type="button" class="social-tab ${n.key === activeNet.key ? 'active' : ''}" data-action="select-social" data-id="${n.key}">
         <div class="social-tab-icon ${n.cls}">${n.icon}</div>
         <div class="social-tab-copy">
           <strong>${n.name}</strong>
-          <small>${nConnected ? `Conectado${nCfg.verifiedName ? ` · ${escapeHtml(nCfg.verifiedName)}` : ''}` : 'Pendiente de conectar'} · ${nSynced ? `${nSynced.chunks.length} datos leídos` : 'Sin leer info'}</small>
+          <small>${nWeb ? (state.business.readHostPage !== false ? 'Lee tu web en vivo' : 'Widget web listo') : (nConnected ? `Conectado${nCfg.verifiedName ? ` · ${escapeHtml(nCfg.verifiedName)}` : ''}` : 'Pendiente de conectar')} · ${nSynced ? `${nSynced.chunks.length} datos` : 'Sin leer'}</small>
         </div>
         <span class="status-pill ${nConnected ? 'status-green' : 'status-muted'}">${nConnected ? 'Activo' : 'Configurar'}</span>
       </button>`;
     }).join('');
 
-    return `${pageHead('Conectar redes sociales', 'Configurá tus redes en pasos simples y dejá que la IA lea tu perfil y publicaciones para responder consultas del servicio.', actionButton('Simular mensaje de cliente', 'simulate-social'))}
+    const step2Html = isWebsite
+      ? `<section class="wizard-card">
+          <div class="wizard-step-head">
+            <span class="wizard-num done">2</span>
+            <div><h2>Injertá Nexo en tu página web</h2><p>Pegá esta única línea antes de <code>&lt;/body&gt;</code>. El widget responde a tus clientes y lee automáticamente el contenido visible de la página donde estén navegando.</p></div>
+          </div>
+          <div class="embed-preview" style="margin-bottom:12px">${escapeHtml(widgetSnippet)}</div>
+          <div class="inline-actions" style="margin-bottom:14px">
+            <button type="button" class="btn btn-primary btn-sm" data-action="copy-text" data-text="${escapeHtml(widgetSnippet)}">Copiar código de injerto</button>
+            <button type="button" class="btn btn-sm" data-action="open-demo">Probar widget real ↗</button>
+          </div>
+          <form id="website-embed-form">
+            <label class="toggle-row"><span><strong>Leer automáticamente la página web del visitante</strong><small>Cuando el widget está injertado en tu web (HTML, WordPress, React, Tiendanube, etc.), envía de forma segura el contenido visible de esa página para que la IA responda sobre el servicio que el cliente está viendo.</small></span><span class="toggle"><input name="readHostPage" type="checkbox" ${state.business.readHostPage !== false ? 'checked' : ''} /><span></span></span></label>
+            <button class="btn btn-sm" type="submit" style="margin-top:8px">Guardar preferencia del injerto</button>
+          </form>
+        </section>`
+      : `<section class="wizard-card">
+          <div class="wizard-step-head">
+            <span class="wizard-num ${isConnected ? 'done' : ''}">2</span>
+            <div><h2>Conectar respuestas automáticas en ${activeNet.name}</h2><p>Seguí estos 3 pasos una sola vez para que el bot conteste tus mensajes entrantes.</p></div>
+          </div>
+          <ul class="simple-checklist">${activeNet.steps.map((st, idx) => `<li><b>${idx + 1}</b><span>${escapeHtml(st)}</span></li>`).join('')}</ul>
+          <form id="social-connect-form" data-channel="${activeNet.key}">
+            <div class="field">
+              <label>Dirección de conexión (Webhook URL para pegar en Meta)</label>
+              <div class="copy-row"><input readonly value="${escapeHtml(webhookUrl)}" /><button type="button" class="btn btn-sm" data-action="copy-text" data-text="${escapeHtml(webhookUrl)}">Copiar</button></div>
+            </div>
+            <div class="field">
+              <label>Código de verificación (Verify Token para pegar en Meta)</label>
+              <div class="copy-row"><input name="metaVerifyToken" value="${escapeHtml(verifyToken)}" required /><button type="button" class="btn btn-sm" data-action="copy-text" data-text="${escapeHtml(verifyToken)}">Copiar</button></div>
+            </div>
+            ${field(activeNet.idLabel, activeNet.idField, cfg[activeNet.idField] || '', 'text', activeNet.idPlaceholder, activeNet.key === 'whatsapp')}
+            ${field(`Clave de acceso (Access Token de ${activeNet.short})`, 'accessToken', '', 'password', hasToken(cfg) ? `Guardado (${cfg.accessTokenMasked || 'cifrado'}) — dejalo vacío para conservarlo` : 'Pegá tu token de Meta (EAAG...)')}
+            <details class="advanced-box" ${ch.hasMetaAppSecret ? '' : 'open'}><summary>Seguridad del webhook (Meta App Secret ${ch.hasMetaAppSecret ? '· ✓ Guardado' : '· obligatorio en producción'})</summary>${field('Meta App Secret (valida la firma HMAC-SHA256 de Meta)', 'metaAppSecret', '', 'password', ch.hasMetaAppSecret ? 'Guardado y cifrado — dejalo vacío para conservarlo' : 'Pegá tu App Secret desde Meta Developers → Settings → Basic')}<span class="field-hint">En producción (Vercel), Nexo rechaza webhooks sin firma válida por seguridad.</span></details>
+            <label class="toggle-row"><span><strong>Activar bot automático en ${activeNet.short}</strong><small>Contesta solo consultas del servicio y se pausa si respondés vos desde la Bandeja.</small></span><span class="toggle"><input name="enabled" type="checkbox" ${cfg.enabled ? 'checked' : ''} /><span></span></span></label>
+            <div class="inline-actions">
+              <button type="button" class="btn" data-action="verify-social" data-id="${activeNet.key}">✓ Probar conexión</button>
+              <button class="btn btn-primary" type="submit">Guardar configuración</button>
+            </div>
+          </form>
+        </section>`;
+
+    return `${pageHead('Conectar redes y página web', 'Configurá WhatsApp, Instagram, Facebook y tu sitio web en pasos simples para que la IA saque información real y responda consultas.', actionButton('Simular mensaje de cliente', 'simulate-social'))}
       <div class="social-selector">${tabs}</div>
       <div class="wizard-grid">
         <div>
           <section class="wizard-card">
             <div class="wizard-step-head">
               <span class="wizard-num ${syncedSource ? 'done' : ''}">1</span>
-              <div><h2>Investigar ${activeNet.short} y autocompletar negocio</h2><p>Pegá el link de tu red (o tu Linktree/web) para que la IA investigue y complete tus datos, servicios y FAQs automáticamente.</p></div>
+              <div><h2>${isWebsite ? 'Escanear tu página web y autocompletar negocio' : `Investigar ${activeNet.short} y autocompletar negocio`}</h2><p>${isWebsite ? 'Pegá la dirección de tu web: Nexo recorre la portada y hasta 4 subpáginas (/servicios, /precios, /contacto, /faq) para extraer tus datos.' : 'Pegá el link de tu red (o tu Linktree/web) para que la IA investigue y complete tus datos, servicios y FAQs automáticamente.'}</p></div>
             </div>
-            ${lastResearchSummary ? `<div class="synced-box"><strong>✨ Investigación completada (${escapeHtml(lastResearchSummary.sourceTitle || activeNet.short)})</strong><p>${lastResearchSummary.filledFields.length ? `Campos completados: <strong>${escapeHtml(lastResearchSummary.filledFields.join(', '))}</strong>` : 'Los datos del negocio ya estaban completos'}${lastResearchSummary.addedServices ? ` · +${lastResearchSummary.addedServices} servicios` : ''}${lastResearchSummary.addedFaqs ? ` · +${lastResearchSummary.addedFaqs} FAQs` : ''}${lastResearchSummary.chunksIndexed ? ` · ${lastResearchSummary.chunksIndexed} fragmentos para la IA` : ''}.</p></div>` : (syncedSource ? `<div class="synced-box"><strong>✓ Información de ${activeNet.short} aprendida por la IA (${syncedSource.chunks.length} fragmentos · ${dateLabel(syncedSource.updatedAt)})</strong><p>${escapeHtml((syncedSource.chunks[0] || '').slice(0, 220))}${(syncedSource.chunks[0] || '').length > 220 ? '…' : ''}</p></div>` : '')}
-            ${hasToken(cfg) ? `<div style="margin-bottom:12px"><button type="button" class="btn btn-primary" data-action="research-social-api" data-id="${activeNet.key}">✨ Investigar desde ${activeNet.short} conectado y autocompletar</button></div>` : `<div class="notice" style="margin-bottom:12px"><strong>Autocompletado inteligente</strong>Pegá tu enlace abajo (ej. <code>instagram.com/tunegocio</code>, <code>linktr.ee/tunegocio</code>, <code>wa.me/...</code> o tu web) y tocá <strong>✨ Investigar y completar</strong>. Si Instagram/Facebook bloquea el acceso público, también funciona pegando tu biografía o conectando tu token en el Paso 2.</div>`}
-            <form id="social-sync-form" data-channel="${activeNet.key}">
+            ${lastResearchSummary ? `<div class="synced-box"><strong>✨ Investigación completada (${escapeHtml(lastResearchSummary.sourceTitle || activeNet.short)}${lastResearchSummary.pagesCrawled > 1 ? ` · ${lastResearchSummary.pagesCrawled} páginas leídas` : ''})</strong><p>${lastResearchSummary.filledFields.length ? `Campos completados: <strong>${escapeHtml(lastResearchSummary.filledFields.join(', '))}</strong>` : 'Los datos del negocio ya estaban completos'}${lastResearchSummary.addedServices ? ` · +${lastResearchSummary.addedServices} servicios` : ''}${lastResearchSummary.addedFaqs ? ` · +${lastResearchSummary.addedFaqs} FAQs` : ''}${lastResearchSummary.chunksIndexed ? ` · ${lastResearchSummary.chunksIndexed} fragmentos para la IA` : ''}.</p></div>` : (syncedSource ? `<div class="synced-box"><strong>✓ Información de ${activeNet.short} aprendida por la IA (${syncedSource.chunks.length} fragmentos · ${dateLabel(syncedSource.updatedAt)})</strong><p>${escapeHtml((syncedSource.chunks[0] || '').slice(0, 220))}${(syncedSource.chunks[0] || '').length > 220 ? '…' : ''}</p></div>` : '')}
+            ${!isWebsite && hasToken(cfg) ? `<div style="margin-bottom:12px"><button type="button" class="btn btn-primary" data-action="research-social-api" data-id="${activeNet.key}">✨ Investigar desde ${activeNet.short} conectado y autocompletar</button></div>` : `<div class="notice" style="margin-bottom:12px"><strong>${isWebsite ? 'Lectura multipágina automática' : 'Autocompletado inteligente'}</strong>${isWebsite ? 'Ingresá tu dominio (ej. <code>https://tunegocio.com</code>) y tocá <strong>✨ Investigar y completar</strong>. También podés usar el código del Paso 2 para que el widget lea la página directamente en el navegador.' : 'Pegá tu enlace abajo (ej. <code>instagram.com/tunegocio</code>, <code>linktr.ee/tunegocio</code>, <code>wa.me/...</code> o tu web) y tocá <strong>✨ Investigar y completar</strong>. Si Instagram/Facebook bloquea lectura sin sesión, pegá tu bio abajo o conectá tu token en el Paso 2.'}</div>`}
+            <form id="social-sync-form" data-channel="${isWebsite ? '' : activeNet.key}">
               <div class="field">
-                <label for="social-profile-url">Link de tu red social, @usuario, Linktree o web</label>
+                <label for="social-profile-url">${isWebsite ? 'URL de tu página web' : 'Link de tu red social, @usuario, Linktree o web'}</label>
                 <div class="copy-row">
                   <input id="social-profile-url" name="profileUrl" type="text" value="${escapeHtml(cfg.profileUrl || '')}" placeholder="${escapeHtml(activeNet.urlPlaceholder)}" />
-                  <button type="button" class="btn btn-primary btn-sm" data-action="research-social-url" data-id="${activeNet.key}">✨ Investigar y completar</button>
+                  <button type="button" class="btn btn-primary btn-sm" data-action="research-social-url" data-id="${isWebsite ? '' : activeNet.key}">✨ Investigar y completar</button>
                 </div>
               </div>
               <div class="field">
-                <label for="social-manual-text">O pegá acá tu biografía, catálogo o publicaciones de ${activeNet.short}</label>
+                <label for="social-manual-text">O pegá acá texto de ${activeNet.short} (bio, servicios, precios, políticas)</label>
                 <textarea id="social-manual-text" name="manualText" placeholder="${escapeHtml(activeNet.bioPlaceholder)}"></textarea>
               </div>
               <div class="inline-actions">
@@ -573,47 +633,22 @@
               </div>
             </form>
           </section>
-
-          <section class="wizard-card">
-            <div class="wizard-step-head">
-              <span class="wizard-num ${isConnected ? 'done' : ''}">2</span>
-              <div><h2>Conectar respuestas automáticas en ${activeNet.name}</h2><p>Seguí estos 3 pasos una sola vez para que el bot conteste tus mensajes entrantes.</p></div>
-            </div>
-            <ul class="simple-checklist">${activeNet.steps.map((st, idx) => `<li><b>${idx + 1}</b><span>${escapeHtml(st)}</span></li>`).join('')}</ul>
-            <form id="social-connect-form" data-channel="${activeNet.key}">
-              <div class="field">
-                <label>Dirección de conexión (Webhook URL para pegar en Meta)</label>
-                <div class="copy-row"><input readonly value="${escapeHtml(webhookUrl)}" /><button type="button" class="btn btn-sm" data-action="copy-text" data-text="${escapeHtml(webhookUrl)}">Copiar</button></div>
-              </div>
-              <div class="field">
-                <label>Código de verificación (Verify Token para pegar en Meta)</label>
-                <div class="copy-row"><input name="metaVerifyToken" value="${escapeHtml(verifyToken)}" required /><button type="button" class="btn btn-sm" data-action="copy-text" data-text="${escapeHtml(verifyToken)}">Copiar</button></div>
-              </div>
-              ${field(activeNet.idLabel, activeNet.idField, cfg[activeNet.idField] || '', 'text', activeNet.idPlaceholder, activeNet.key === 'whatsapp')}
-              ${field(`Clave de acceso (Access Token de ${activeNet.short})`, 'accessToken', '', 'password', hasToken(cfg) ? `Guardado (${cfg.accessTokenMasked || 'cifrado'}) — dejalo vacío para conservarlo` : 'Pegá tu token de Meta (EAAG...)')}
-              <details class="advanced-box" ${ch.hasMetaAppSecret ? '' : 'open'}><summary>Seguridad del webhook (Meta App Secret ${ch.hasMetaAppSecret ? '· ✓ Guardado' : '· obligatorio en producción'})</summary>${field('Meta App Secret (valida la firma HMAC-SHA256 de Meta)', 'metaAppSecret', '', 'password', ch.hasMetaAppSecret ? 'Guardado y cifrado — dejalo vacío para conservarlo' : 'Pegá tu App Secret desde Meta Developers → Settings → Basic')}<span class="field-hint">En producción (Vercel), Nexo rechaza webhooks sin firma válida por seguridad.</span></details>
-              <label class="toggle-row"><span><strong>Activar bot automático en ${activeNet.short}</strong><small>Contesta solo consultas del servicio y se pausa si respondés vos desde la Bandeja.</small></span><span class="toggle"><input name="enabled" type="checkbox" ${cfg.enabled ? 'checked' : ''} /><span></span></span></label>
-              <div class="inline-actions">
-                <button type="button" class="btn" data-action="verify-social" data-id="${activeNet.key}">✓ Probar conexión</button>
-                <button class="btn btn-primary" type="submit">Guardar configuración</button>
-              </div>
-            </form>
-          </section>
+          ${step2Html}
         </div>
 
         <aside>
           <section class="wizard-card">
             <div class="wizard-step-head">
               <span class="wizard-num">3</span>
-              <div><h2>Probá tu bot en ${activeNet.short}</h2><p>Escribí como si fueras un cliente para verificar qué responde la IA con la info que leyó.</p></div>
+              <div><h2>Probá tu bot ${isWebsite ? 'ahora' : `en ${activeNet.short}`}</h2><p>Escribí como si fueras un cliente para verificar qué responde la IA con la info que leyó.</p></div>
             </div>
-            <form id="inline-social-sim" data-channel="${activeNet.key}">
+            <form id="inline-social-sim" data-channel="${isWebsite ? 'whatsapp' : activeNet.key}">
               <div class="field"><label for="inline-sim-msg">Pregunta de prueba</label><textarea id="inline-sim-msg" name="message" required placeholder="Ej: Hola! Qué servicios ofrecen y qué horarios tienen?"></textarea></div>
               <button class="btn btn-primary btn-sm" type="submit" style="width:100%">Simular y ver en Bandeja →</button>
             </form>
           </section>
-          <div class="side-note"><strong>¿Qué aprende la IA de tus redes?</strong><p>Lee tu biografía, dirección, teléfono, horarios y el texto de tus últimas 12 publicaciones (precios, promos, novedades). Si algún campo de tu negocio estaba vacío, también lo completa automáticamente.</p></div>
-          <div class="side-note"><strong>Control humano en todo momento</strong><p>Si un cliente pide hablar con una persona o vos le contestás desde la Bandeja de Nexo, el bot se pausa automáticamente en ese chat y tu respuesta sale directo a ${activeNet.short}.</p></div>
+          <div class="side-note"><strong>Injerto web inteligente</strong><p>Cuando pegás <code>widget.js</code> en tu web, además de consultar tu Base de conocimiento, el bot puede leer la página exacta donde está parado el visitante para responder sobre ese servicio o producto.</p></div>
+          <div class="side-note"><strong>Sin invenciones</strong><p>Si un dato todavía no está cargado en tus servicios, web o redes, la IA avisa claramente que no tiene ese dato confirmado y deriva al contacto de tu negocio.</p></div>
         </aside>
       </div>`;
   }
@@ -1208,6 +1243,12 @@
         showToast('Pegá el enlace de tu red social/Linktree o escribí la info de tu negocio para autocompletar.');
       }
     }
+    else if (e.target.id === 'website-embed-form') {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      state.business.readHostPage = fd.has('readHostPage');
+      save(); render(); showToast('Preferencia de lectura del injerto guardada.');
+    }
     else if (e.target.id === 'social-connect-form') {
       e.preventDefault();
       const channelKey = e.target.dataset.channel;
@@ -1253,6 +1294,7 @@
       state.business.handoffMessage = String(fd.get('handoffMessage') || '').trim();
       state.business.offTopicMessage = String(fd.get('offTopicMessage') || '').trim();
       state.business.strictServiceOnly = fd.has('strictServiceOnly');
+      state.business.readHostPage = fd.has('readHostPage');
       state.business.suggestions = String(fd.get('suggestions') || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean).slice(0, 6);
       state.business.allowedDomains = String(fd.get('allowedDomains') || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean).slice(0, 20);
       state.business.color = String(fd.get('color') || '#348365');

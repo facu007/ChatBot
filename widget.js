@@ -310,6 +310,43 @@
       }
     });
 
+    function extractHostPageContext() {
+      if (config.readHostPage === false) return null;
+      try {
+        const rootEl = document.querySelector('main, article, [role="main"]') || document.body;
+        if (!rootEl) return null;
+        const skipTags = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'SVG', 'IFRAME', 'FORM', 'INPUT', 'TEXTAREA', 'SELECT', 'OPTION', 'BUTTON', 'NAV']);
+        const parts = [];
+        let total = 0;
+        const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT, {
+          acceptNode(node) {
+            let el = node.parentElement;
+            while (el) {
+              if (el.id === 'nexo-assistant-widget' || skipTags.has(el.tagName)) return NodeFilter.FILTER_REJECT;
+              if (el.hidden || el.getAttribute?.('aria-hidden') === 'true') return NodeFilter.FILTER_REJECT;
+              el = el.parentElement;
+            }
+            return node.nodeValue && node.nodeValue.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+          }
+        });
+        while (walker.nextNode() && total < 2400) {
+          const chunk = walker.currentNode.nodeValue.replace(/\s+/g, ' ').trim();
+          if (chunk.length < 2) continue;
+          parts.push(chunk);
+          total += chunk.length + 1;
+        }
+        const text = parts.join(' ').slice(0, 2400).trim();
+        if (!text) return null;
+        return {
+          url: `${location.origin}${location.pathname}`,
+          title: String(document.title || '').slice(0, 180),
+          text
+        };
+      } catch {
+        return null;
+      }
+    }
+
     async function sendMessage(raw) {
       const message = String(raw || '').trim();
       if (!message || send.disabled) return;
@@ -323,10 +360,11 @@
       messages.appendChild(typing);
       messages.scrollTop = messages.scrollHeight;
       try {
+        const pageContext = extractHostPageContext();
         const response = await fetch(`${baseUrl}/api/public/${encodeURIComponent(businessId)}/chat`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message, visitorId })
+          body: JSON.stringify({ message, visitorId, pageContext })
         });
         const data = await safeJson(response);
         typing.remove();

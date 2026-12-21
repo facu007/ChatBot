@@ -8,7 +8,7 @@ const ROOT = __dirname;
 loadEnvFile();
 
 const { createStorage } = require('./lib/storage');
-const { cleanString, chunkText, fetchUrlKnowledge, detectTopicAndSentiment, normalizeSocialInput } = require('./lib/knowledge');
+const { cleanString, chunkText, fetchUrlKnowledge, fetchWebsiteKnowledge, detectTopicAndSentiment, normalizeSocialInput } = require('./lib/knowledge');
 const { getAiStatus, generateReply, testAiConnection, extractBusinessProfileFromText } = require('./lib/ai');
 const { safeEqual, verifyMetaSignature, parseMetaWebhookPayload, sendMetaMessage, verifyMetaChannelConnection, fetchMetaSocialKnowledge } = require('./lib/meta');
 const { encryptSecret, decryptSecret, maskSecret } = require('./lib/crypto');
@@ -55,6 +55,8 @@ function newWorkspace(name, publicId) {
       handoffMessage: `Ya derivé tu consulta al equipo de ${name}. Un asesor va a responderte por este chat en cuanto esté disponible.`,
       offTopicMessage: `Solo puedo responder consultas relacionadas con los servicios y la información de ${name}. ¿En qué servicio te puedo ayudar?`,
       strictServiceOnly: true,
+      readHostPage: true,
+      websiteUrl: '',
       fallbackMessage: '',
       customInstructions: '',
       color: '#348365',
@@ -190,6 +192,8 @@ function cleanWorkspace(input, current) {
     handoffMessage: cleanString(b.handoffMessage, 600),
     offTopicMessage: cleanString(b.offTopicMessage, 600),
     strictServiceOnly: b.strictServiceOnly !== false,
+    readHostPage: b.readHostPage !== false,
+    websiteUrl: cleanString(b.websiteUrl, 300),
     fallbackMessage: cleanString(b.fallbackMessage, 600),
     customInstructions: cleanString(b.customInstructions, 3000),
     color,
@@ -694,7 +698,7 @@ async function handleRequest(req, res) {
       const url = cleanString(body.url, 600);
       if (!url) { json(res, 400, { error: 'Ingresá una URL válida.' }); return; }
       try {
-        const imported = await fetchUrlKnowledge(url);
+        const imported = await fetchWebsiteKnowledge(url, { maxSubpages: 4 });
         const source = {
           id: `src-${crypto.randomUUID().slice(0, 8)}`,
           type: 'url',
@@ -709,7 +713,7 @@ async function handleRequest(req, res) {
         else auth.workspace.knowledgeSources.unshift(source);
         const updated = cleanWorkspace(auth.workspace, auth.workspace);
         await storage.saveBusiness(auth.user.businessId, updated);
-        json(res, 201, { source, workspace: sanitizeWorkspaceForClient(updated) });
+        json(res, 201, { source, pagesCrawled: imported.pagesCrawled || 1, workspace: sanitizeWorkspaceForClient(updated) });
       } catch (error) {
         json(res, 400, { error: error.message || 'No se pudo importar esa página.' });
       }
@@ -838,18 +842,23 @@ async function handleRequest(req, res) {
         }
       }
 
-      // 2. Fetch the public URL (OpenGraph, JSON-LD, readable text + 1 linked bio website if found)
+      // 2. Fetch the public URL (multi-page crawl for websites, OpenGraph/JSON-LD + 1 linked bio website if found)
       let urlError = '';
+      let pagesCrawled = 0;
       if (url && !/^https?:\/\/wa\.me\//i.test(url)) {
         try {
-          const page = await fetchUrlKnowledge(url);
+          const page = await fetchWebsiteKnowledge(url, { maxSubpages: 4 });
+          pagesCrawled = page.pagesCrawled || 1;
           sourceTitle = page.title ? `${channelLabel} · ${page.title}` : sourceTitle;
           finalUrl = page.url || url;
           if (page.rawText) collectedParts.push(page.rawText);
           if (Array.isArray(page.discoveredLinks) && page.discoveredLinks[0]) {
             try {
-              const linked = await fetchUrlKnowledge(page.discoveredLinks[0]);
-              if (linked.rawText) collectedParts.push(`Sitio vinculado (${linked.url}):\n${linked.rawText.slice(0, 6000)}`);
+              const linked = await fetchWebsiteKnowledge(page.discoveredLinks[0], { maxSubpages: 2 });
+              if (linked.rawText) {
+                pagesCrawled += linked.pagesCrawled || 1;
+                collectedParts.push(`Sitio vinculado (${linked.url}):\n${linked.rawText.slice(0, 7000)}`);
+              }
             } catch {}
           }
         } catch (err) {
@@ -967,6 +976,8 @@ async function handleRequest(req, res) {
           profileUrl: finalUrl || prevCh.profileUrl || '',
           lastSyncedAt: nowIso
         };
+      } else if (finalUrl) {
+        auth.workspace.business.websiteUrl = finalUrl;
       }
 
       const updated = cleanWorkspace(auth.workspace, auth.workspace);
@@ -975,7 +986,7 @@ async function handleRequest(req, res) {
         ok: true,
         usedAi: extracted.usedAi,
         detectedChannel: channelKey || 'web',
-        summary: { filledFields, addedServices, addedFaqs, chunksIndexed, sourceTitle },
+        summary: { filledFields, addedServices, addedFaqs, chunksIndexed, pagesCrawled, sourceTitle },
         workspace: sanitizeWorkspaceForClient(updated)
       });
       return;
@@ -1291,6 +1302,7 @@ async function handleRequest(req, res) {
         greeting: b.greeting,
         proactiveMessage: b.proactiveMessage,
         widgetPosition: b.widgetPosition,
+        readHostPage: b.readHostPage !== false,
         suggestions: b.suggestions || [],
         color: /^#[0-9a-f]{6}$/i.test(b.color) ? b.color : '#348365'
       });
@@ -1343,7 +1355,15 @@ async function handleRequest(req, res) {
       }
 
       const history = existing?.messages.slice(-10) || [];
-      const reply = await generateReply(message, workspace, history);
+      const rawCtx = body.pageContext && typeof body.pageContext === 'object' ? body.pageContext : null;
+      const pageContext = rawCtx
+        ? {
+            url: cleanString(rawCtx.url, 300),
+            title: cleanString(rawCtx.title, 180),
+            text: cleanString(rawCtx.text, 2500)
+          }
+        : null;
+      const reply = await generateReply(message, workspace, history, { pageContext });
       const conversation = appendConversation(workspace, conversationId, 'Visitante web', 'Widget web', message, reply.answer, reply.mode, reply);
       if (reply.handoff) {
         conversation.botPaused = true;

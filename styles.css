@@ -291,7 +291,8 @@ td strong{color:#263b30}
 
 
 /* Guided Social Networks Hub */
-.social-selector{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:18px}
+.social-selector{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:11px;margin-bottom:18px}
+.social-tab-icon.web{background:#e7f4ee;color:#1e6b4b}
 .social-tab{border:1px solid #e1eae3;background:#fff;border-radius:16px;padding:16px;text-align:left;cursor:pointer;display:flex;align-items:center;gap:12px;box-shadow:0 4px 16px #173b2905;transition:.16s}
 .social-tab:hover{border-color:#9fc4ae;transform:translateY(-1px)}
 .social-tab.active{border-color:#287253;background:#f3faf5;box-shadow:0 8px 24px #28725318}
